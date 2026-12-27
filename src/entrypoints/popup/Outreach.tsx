@@ -246,7 +246,7 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
             {email ? 'Body' : 'Message'}
             <span className={overLimit ? 'text-red-800' : 'font-normal text-slate-500'}>{editor.body.length} / {limit}</span>
           </span>
-          <textarea className="field-input leading-relaxed" rows={5} maxLength={limit} value={editor.body}
+          <textarea className="field-input font-serif text-[.9375rem] leading-relaxed" rows={5} maxLength={limit} value={editor.body}
             data-filled={Boolean(editor.body.trim())}
             placeholder="Your editable draft will appear here."
             onChange={(event) => update({ body: event.target.value })} />

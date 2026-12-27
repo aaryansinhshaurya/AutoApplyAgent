@@ -17,6 +17,11 @@ export default defineConfig({
   }),
   hooks: {
     'build:publicAssets': (_, assets) => {
+      for (const font of ['dm-sans', 'source-serif-4']) {
+        const fontPackage = dirname(requireFromConfig.resolve(`@fontsource-variable/${font}`));
+        assets.push({ absoluteSrc: join(fontPackage, 'LICENSE'), relativeDest: `licenses/${font}.txt` });
+      }
+
       // Copy binaries from the same ONNX Runtime installation that Transformers.js uses.
       const requireFromTransformers = createRequire(requireFromConfig.resolve('@huggingface/transformers'));
       const runtimeDist = dirname(requireFromTransformers.resolve('onnxruntime-web'));

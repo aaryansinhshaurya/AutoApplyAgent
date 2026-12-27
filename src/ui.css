@@ -1,9 +1,10 @@
 @import "tailwindcss";
-@import "@fontsource-variable/geist";
-@import "@fontsource/instrument-serif/latin-400.css";
+@import "@fontsource-variable/dm-sans/standard.css";
+@import "@fontsource-variable/source-serif-4/standard.css";
 
 @theme {
-  --font-sans: "Geist Variable", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", Georgia, serif;
 }
 
 @layer base {
@@ -34,6 +35,14 @@
     color: var(--ink);
     font-size: 14px;
     @apply font-sans antialiased;
+  }
+
+  p {
+    font-family: var(--font-serif);
+  }
+
+  button, input, select, textarea, ::file-selector-button {
+    font-family: var(--font-sans);
   }
 
   button {
@@ -181,13 +190,14 @@
   .popup-nav [aria-pressed="true"] { border-color: var(--moss-500); }
 
   .popup-body { padding: 17px 18px 18px; }
-  .popup-title {
-    font-family: "Instrument Serif", Georgia, serif;
-    font-size: 1.875rem;
+  .popup-title,
+  .page-heading h1 {
+    font-family: var(--font-serif);
     font-weight: 400;
-    letter-spacing: -.02em;
-    line-height: 1.05;
+    letter-spacing: -.025em;
+    line-height: 1.12;
   }
+  .popup-title { font-size: 1.875rem; }
   .popup-shell .primary-button:disabled {
     opacity: 1;
     background: #e3ebe2;
@@ -212,6 +222,7 @@
     display: flex;
     gap: 7px;
     color: var(--muted);
+    font-family: var(--font-sans);
     font-size: .8125rem;
     line-height: 1.4;
   }
@@ -262,6 +273,7 @@
     border-radius: 12px;
     background: var(--surface);
     color: var(--muted);
+    font-family: var(--font-sans);
     font-size: .8125rem;
     line-height: 1.45;
   }
@@ -394,17 +406,13 @@
   .page-heading { margin-bottom: 14px; }
   .page-heading h1 {
     color: var(--ink);
-    font-family: "Instrument Serif", Georgia, serif;
-    font-size: clamp(2.125rem, 1.75rem + 1.1vw, 2.75rem);
-    font-weight: 400;
-    letter-spacing: -.025em;
-    line-height: 1;
+    font-size: clamp(2rem, 1.6rem + 1.1vw, 2.75rem);
   }
   .page-heading p {
     max-width: 58ch;
     margin-top: 6px;
     color: var(--muted);
-    font-size: .875rem;
+    font-size: .9375rem;
     line-height: 1.55;
   }
   .form-actions {
@@ -418,7 +426,7 @@
     border-radius: 13px;
   }
   .form-actions .primary-button { flex: none; }
-  .save-status { color: var(--muted); font-size: .8125rem; }
+  .save-status { color: var(--muted); font-family: var(--font-sans); font-size: .8125rem; }
   .save-status[data-tone="success"] { color: var(--moss-700); }
   .save-status[data-tone="error"] { color: #8b332a; }
   .profile-records { padding: 15px 16px; }
