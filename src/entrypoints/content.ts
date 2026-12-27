@@ -1,0 +1,69 @@
+import { detectAdapter } from '../content/adapters/registry';
+import { isOccupied, type FieldTarget } from '../content/extract';
+import { highlight } from '../content/highlight';
+import { ApplyPlanReply, ContentMessage, ExtractReply } from '../lib/messages';
+import { MIN_FILL_CONFIDENCE, type FillResult } from '../lib/schema';
+
+type Listener = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
+
+export default defineContentScript({
+  registration: 'runtime',
+  allFrames: true,
+  main() {
+    const adapter = detectAdapter(document);
+    let scan: { runId: string; targets: Map<string, FieldTarget> } | undefined;
+    const scope = globalThis as typeof globalThis & { autoApplyAgentListener?: Listener };
+
+    const listener: Listener = (raw: unknown, sender, reply) => {
+      if (sender.id !== chrome.runtime.id) return;
+      const parsed = ContentMessage.safeParse(raw);
+      if (!parsed.success) return;
+      const message = parsed.data;
+
+      if (message.type === 'EXTRACT') {
+        const targets = adapter.extract(document, message.frameId);
+        scan = { runId: message.runId, targets: new Map(targets.map((target) => [target.field.id, target])) };
+        reply(ExtractReply.parse(targets.map(({ field }) => field)));
+        return;
+      }
+
+      const targets = scan?.runId === message.runId ? scan.targets : undefined;
+      scan = undefined;
+      void (async () => {
+        const results: FillResult[] = [];
+        for (const resolution of message.resolutions) {
+          const fieldId = resolution.fieldId;
+          const target = targets?.get(fieldId);
+          if (!target?.control.isConnected) {
+            results.push({ fieldId, status: 'failed', reason: 'Field changed after the scan' });
+            continue;
+          }
+          if (isOccupied(target)) {
+            results.push({ fieldId, status: 'skipped', reason: 'Existing answer' });
+            continue;
+          }
+
+          try {
+            const result: FillResult = resolution.confidence >= MIN_FILL_CONFIDENCE && resolution.value !== null
+              ? await adapter.fill(target, resolution.value, target.field.type === 'file' ? message.resume : undefined)
+              : { fieldId, status: 'skipped', reason: 'Needs review' };
+            if (result.reason !== 'Existing answer') {
+              highlight(target.control, result.status === 'ok' ? 'filled' : 'review');
+            }
+            results.push(result);
+          } catch {
+            highlight(target.control, 'review');
+            results.push({ fieldId, status: 'failed', reason: 'Could not fill this field' });
+          }
+        }
+        reply(ApplyPlanReply.parse(results));
+      })();
+      return true;
+    };
+
+    // A toolbar action re-injects this script. Keep one receiver in each frame.
+    if (scope.autoApplyAgentListener) chrome.runtime.onMessage.removeListener(scope.autoApplyAgentListener);
+    scope.autoApplyAgentListener = listener;
+    chrome.runtime.onMessage.addListener(listener);
+  },
+});
