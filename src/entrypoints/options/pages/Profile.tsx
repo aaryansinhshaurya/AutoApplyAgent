@@ -93,7 +93,7 @@ export default function ProfilePage() {
     setSaving(true);
     try {
       await saveProfile({ ...profile, answers: populated });
-      setStatus('Profile saved.');
+      setStatus('Profile saved');
     } catch {
       setError('Chrome could not save the profile.');
     } finally {
@@ -102,10 +102,10 @@ export default function ProfilePage() {
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
-      <header className="mb-7">
-        <h1 className="text-3xl font-semibold tracking-tight">Your profile</h1>
-        <p className="mt-2 text-sm text-slate-600">AutoApplyAgent uses these details when you click Fill.</p>
+    <main className="settings-page">
+      <header className="page-heading">
+        <h1>Your profile</h1>
+        <p>Save the details you want to reuse across applications. Each section is optional.</p>
       </header>
 
       <form
@@ -116,19 +116,24 @@ export default function ProfilePage() {
           if (section) section.open = true;
         }}
       >
-        <div className="sticky top-0 z-10 mb-4 flex flex-wrap items-center gap-4 border-b border-stone-200 bg-stone-50 py-3">
+        <div className="form-actions profile-actions">
+          <p aria-live="polite" className="save-status" data-tone={error ? 'error' : status ? 'success' : undefined}>
+            {error || status || (readingFile ? 'Reading resume…' : !ready ? 'Loading profile…' : '')}
+          </p>
           <button type="submit" className="primary-button" disabled={!ready || saving || readingFile}>
             {saving ? 'Saving…' : 'Save profile'}
           </button>
-          <p aria-live="polite" className={`text-sm ${error ? 'text-red-800' : 'text-teal-800'}`}>
-            {error || status || (readingFile ? 'Reading resume…' : '')}
-          </p>
         </div>
         <fieldset disabled={!ready || saving} className="space-y-4">
           {PROFILE_GROUPS.map((group) => (
-            <details key={group.title} className="card p-5" open={group.title === 'Name' || group.title === 'Contact'}>
-              <summary className="cursor-pointer text-base font-semibold">{group.title}</summary>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <details key={group.title} className="card" open={group.title === 'Name' || group.title === 'Contact'}>
+              <summary className="disclosure-heading">
+                <span className="panel-title mr-auto">{group.title}</span>
+                <meter className="completion-meter" aria-label={`${group.title} fields filled`}
+                  min={0} max={group.fields.length}
+                  value={group.fields.filter(({ key }) => profile.details[key]?.trim()).length} />
+              </summary>
+              <div className="disclosure-content grid gap-4 sm:grid-cols-2">
                 {group.fields.map((field) => (
                   <label className={`field-label ${'multiline' in field ? 'sm:col-span-2' : ''}`} key={field.key}>
                     {field.label}
@@ -136,10 +141,12 @@ export default function ProfilePage() {
                       <span className="ml-2 text-xs font-normal text-slate-600">Review on the application</span>
                     )}
                     {'multiline' in field
-                      ? <textarea rows={3} className="field-input" value={profile.details[field.key] ?? ''}
+                      ? <textarea rows={3} className="field-input" data-filled={Boolean(profile.details[field.key]?.trim())}
+                          value={profile.details[field.key] ?? ''}
                           onChange={(event) => updateDetail(field.key, event.target.value)} />
                       : <input type={'inputType' in field ? field.inputType : 'text'}
                           className="field-input" placeholder={FIELD_EXAMPLES[field.key]}
+                          data-filled={Boolean(profile.details[field.key]?.trim())}
                           value={profile.details[field.key] ?? ''}
                           onChange={(event) => updateDetail(field.key, event.target.value)} />}
                   </label>
@@ -157,12 +164,13 @@ export default function ProfilePage() {
                 type="file"
                 accept=".pdf,.doc,.docx,.rtf,.txt"
                 disabled={readingFile}
-                className="field-input file:mr-3 file:rounded-md file:border-0 file:bg-teal-50 file:px-2 file:py-1 file:font-medium file:text-teal-900"
+                className="field-input file-input"
+                data-filled={Boolean(profile.resumeFile)}
                 onChange={(event) => void selectResume(event.target.files?.[0])}
               />
             </label>
             {profile.resumeFile && (
-              <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-700">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm text-slate-700">
                 <span className="break-all">{profile.resumeFile.name}</span>
                 <button
                   type="button"
@@ -181,6 +189,7 @@ export default function ProfilePage() {
               <textarea
                 rows={6}
                 className="field-input"
+                data-filled={Boolean(profile.resumeText.trim())}
                 value={profile.resumeText}
                 onChange={(event) => {
                   setStatus('');
@@ -193,6 +202,7 @@ export default function ProfilePage() {
               <textarea
                 rows={5}
                 className="field-input"
+                data-filled={Boolean(profile.projectsText.trim())}
                 value={profile.projectsText}
                 placeholder="What you built, your role, what you learned, and the outcome"
                 onChange={(event) => {
@@ -208,16 +218,20 @@ export default function ProfilePage() {
 
           <section className="card p-5">
             <h2 className="text-base font-semibold">Saved answers</h2>
-            <p className="mt-1 text-sm text-slate-600">Use the field label as it appears on the application.</p>
+            <p className="mt-1 text-sm text-slate-600">
+              {answers.length ? 'Use the field label as it appears on the application.' : 'No saved answers yet. Add the questions you keep getting asked.'}
+            </p>
             {answers.map((item) => (
               <div key={item.id} className="mt-4 grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
                 <label className="field-label">
                   Field label
-                  <input className="field-input" value={item.label} onChange={(event) => updateAnswer(item.id, 'label', event.target.value)} />
+                  <input className="field-input" data-filled={Boolean(item.label.trim())}
+                    value={item.label} onChange={(event) => updateAnswer(item.id, 'label', event.target.value)} />
                 </label>
                 <label className="field-label">
                   Answer
-                  <textarea rows={1} className="field-input" value={item.answer} onChange={(event) => updateAnswer(item.id, 'answer', event.target.value)} />
+                  <textarea rows={1} className="field-input" data-filled={Boolean(item.answer.trim())}
+                    value={item.answer} onChange={(event) => updateAnswer(item.id, 'answer', event.target.value)} />
                 </label>
                 <button
                   type="button"

@@ -13,6 +13,7 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
   const [files, setFiles] = useState<AttachmentChoice[]>([]);
   const [busy, setBusy] = useState<Action>();
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [view, setView] = useState<'setup' | 'draft'>('setup');
   const site = outreachSite(tabUrl);
 
   useEffect(() => {
@@ -27,6 +28,7 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
       ];
       setFiles(availableFiles);
       const availableIds = new Set(availableFiles.map(({ id }) => id));
+      setView(previous?.body.trim() ? 'draft' : 'setup');
       setEditor(previous ? { ...previous, attachments: previous.attachments.filter((id) => availableIds.has(id)) } : {
         channel: site === 'linkedin' ? 'linkedin' : 'email',
         linkedInMode: 'message',
@@ -51,6 +53,11 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
     const next = { ...editor, ...changes };
     setEditor(next);
     void saveOutreachEditor(tabId, next).catch(() => {});
+  }
+
+  function show(next: 'setup' | 'draft') {
+    setView(next);
+    window.scrollTo({ top: 0 });
   }
 
   async function act(action: Action) {
@@ -84,6 +91,7 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
       } else if (result.kind === 'draft') {
         setEditor(result.editor);
         setFeedback({ text: 'Draft ready to review and edit.' });
+        show('draft');
       } else {
         if (result.from) update({ from: result.from });
         setFeedback({ text: result.message });
@@ -108,7 +116,9 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
   }
 
   if (!editor || !settings) {
-    return <p className="mt-4 text-sm text-slate-700">{feedback?.text ?? (tabId === undefined ? 'Open Gmail or LinkedIn to start.' : 'Loading outreach…')}</p>;
+    return <p className="popup-status" role="status" data-tone={feedback?.error ? 'error' : undefined}>
+      {feedback?.text ?? (tabId === undefined ? 'Open Gmail or LinkedIn to start.' : 'Loading outreach…')}
+    </p>;
   }
 
   const email = editor.channel === 'email';
@@ -116,24 +126,31 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
   const overLimit = editor.body.length > limit;
 
   return (
-    <section className="card mt-4 p-4">
+    <div>
       <fieldset disabled={Boolean(busy)} className="space-y-3">
+      {view === 'setup' ? <section className="space-y-3" aria-labelledby="outreach-setup">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="outreach-setup" className="popup-title">Compose outreach</h2>
+          <button type="button" className="secondary-button compact-button" onClick={() => show('draft')}>Edit draft</button>
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="field-label">
             Channel
-            <select className="field-input" value={editor.channel} onChange={(event) => update({ channel: event.target.value === 'email' ? 'email' : 'linkedin' })}>
+            <select className="field-input" value={editor.channel} data-filled="true"
+              onChange={(event) => update({ channel: event.target.value === 'email' ? 'email' : 'linkedin' })}>
               <option value="email">Cold email</option>
               <option value="linkedin">LinkedIn</option>
             </select>
           </label>
           {email ? (
             <label className="field-label">From
-              <input className="field-input bg-stone-50" value={editor.from} placeholder="Selected Gmail sender" readOnly />
+              <input className="field-input" value={editor.from} data-filled={Boolean(editor.from.trim())}
+                placeholder="Selected Gmail sender" title={editor.from} readOnly />
             </label>
           ) : (
             <label className="field-label">
               LinkedIn format
-              <select className="field-input" value={editor.linkedInMode}
+              <select className="field-input" value={editor.linkedInMode} data-filled="true"
                 onChange={(event) => update({ linkedInMode: event.target.value === 'note' ? 'note' : 'message' })}>
                 <option value="message">Message</option>
                 <option value="note">Connection note</option>
@@ -142,72 +159,100 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
           )}
         </div>
 
-        <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+        <div className={`grid items-end gap-3 ${email ? 'grid-cols-2' : 'grid-cols-[minmax(0,1fr)_auto]'}`}>
           <label className="field-label">{email ? 'Recipient name' : 'To'}
             <input className="field-input" value={editor.recipient.name} maxLength={180}
+              data-filled={Boolean(editor.recipient.name.trim())}
               onChange={(event) => update({ recipient: { ...editor.recipient, name: event.target.value } })} />
           </label>
-          {site && <button type="button" className="secondary-button" onClick={() => void act('OUTREACH_READ')}>
+          {email && <label className="field-label">To
+            <input className="field-input" maxLength={4500} value={editor.to} placeholder="name@example.com"
+              data-filled={Boolean(editor.to.trim())}
+              onChange={(event) => update({ to: event.target.value })} />
+          </label>}
+          {!email && site && <button type="button" className="secondary-button" onClick={() => void act('OUTREACH_READ')}>
             {busy === 'OUTREACH_READ' ? 'Reading…' : site === 'linkedin' ? 'Read profile' : 'Read Gmail'}
           </button>}
         </div>
 
-        {email && (
-          <>
-            <label className="field-label">To
-              <input className="field-input" maxLength={4500} value={editor.to} placeholder="name@example.com"
-                onChange={(event) => update({ to: event.target.value })} />
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="field-label">Cc
-                <input className="field-input" maxLength={4500} value={editor.cc} onChange={(event) => update({ cc: event.target.value })} />
-              </label>
-              <label className="field-label">Bcc
-                <input className="field-input" maxLength={4500} value={editor.bcc} onChange={(event) => update({ bcc: event.target.value })} />
-              </label>
-            </div>
-          </>
-        )}
-
-        <details className="rounded-lg border border-stone-200 p-3">
-          <summary className="cursor-pointer text-sm font-medium">Recipient context</summary>
-          <div className="mt-2 space-y-2">
-            <label className="field-label">Role
-              <input className="field-input" maxLength={220} value={editor.recipient.title ?? ''}
-                onChange={(event) => update({ recipient: { ...editor.recipient, title: event.target.value } })} />
-            </label>
-            <label className="field-label">Company
-              <input className="field-input" maxLength={180} value={editor.recipient.company ?? ''}
-                onChange={(event) => update({ recipient: { ...editor.recipient, company: event.target.value } })} />
-            </label>
-            <label className="field-label">About
-              <textarea className="field-input" rows={2} maxLength={1200} value={editor.recipient.about ?? ''}
-                onChange={(event) => update({ recipient: { ...editor.recipient, about: event.target.value } })} />
-            </label>
-          </div>
-        </details>
-
         <label className="field-label">Goal
-          <input className="field-input" maxLength={450} value={editor.goal} onChange={(event) => update({ goal: event.target.value })} />
+          <input className="field-input" maxLength={450} value={editor.goal} data-filled={Boolean(editor.goal.trim())}
+            onChange={(event) => update({ goal: event.target.value })} />
         </label>
         <button type="button" className="primary-button w-full" onClick={() => void act('OUTREACH_GENERATE')}>
           {busy === 'OUTREACH_GENERATE' ? 'Drafting…' : 'Generate draft'}
         </button>
 
+        {email && <details className="popup-details" open={Boolean(editor.cc || editor.bcc)}>
+          <summary className="disclosure-heading text-sm font-semibold">Cc and Bcc</summary>
+          <div className="disclosure-content grid grid-cols-2 gap-3">
+            <label className="field-label">Cc
+              <input className="field-input" maxLength={4500} value={editor.cc} data-filled={Boolean(editor.cc.trim())}
+                onChange={(event) => update({ cc: event.target.value })} />
+            </label>
+            <label className="field-label">Bcc
+              <input className="field-input" maxLength={4500} value={editor.bcc} data-filled={Boolean(editor.bcc.trim())}
+                onChange={(event) => update({ bcc: event.target.value })} />
+            </label>
+          </div>
+        </details>}
+        <details className="popup-details">
+          <summary className="disclosure-heading text-sm font-semibold">Recipient context</summary>
+          <div className="disclosure-content space-y-3">
+            <label className="field-label">Role
+              <input className="field-input" maxLength={220} value={editor.recipient.title ?? ''}
+                data-filled={Boolean(editor.recipient.title?.trim())}
+                onChange={(event) => update({ recipient: { ...editor.recipient, title: event.target.value } })} />
+            </label>
+            <label className="field-label">Company
+              <input className="field-input" maxLength={180} value={editor.recipient.company ?? ''}
+                data-filled={Boolean(editor.recipient.company?.trim())}
+                onChange={(event) => update({ recipient: { ...editor.recipient, company: event.target.value } })} />
+            </label>
+            <label className="field-label">About
+              <textarea className="field-input" rows={2} maxLength={1200} value={editor.recipient.about ?? ''}
+                data-filled={Boolean(editor.recipient.about?.trim())}
+                onChange={(event) => update({ recipient: { ...editor.recipient, about: event.target.value } })} />
+            </label>
+          </div>
+        </details>
+
+        {email && site && <button type="button" className="secondary-button compact-button" onClick={() => void act('OUTREACH_READ')}>
+          {busy === 'OUTREACH_READ' ? 'Reading…' : site === 'linkedin' ? 'Read profile' : 'Read Gmail'}
+        </button>}
+      </section> : <>
+      <section className="space-y-3" aria-labelledby="outreach-draft">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 id="outreach-draft" className="popup-title">Draft preview</h2>
+            <p className="mt-0.5 truncate text-xs text-slate-600" title={email ? editor.to : editor.recipient.name}>
+              {email ? 'Cold email' : editor.linkedInMode === 'note' ? 'Connection note' : 'LinkedIn message'}
+              {(email ? editor.to : editor.recipient.name) && ` · ${email ? editor.to : editor.recipient.name}`}
+            </p>
+          </div>
+          <button type="button" className="secondary-button compact-button flex-none" onClick={() => show('setup')}>Edit details</button>
+        </div>
         {email && <label className="field-label">Subject
-          <input className="field-input" maxLength={160} value={editor.subject} onChange={(event) => update({ subject: event.target.value })} />
+          <input className="field-input" maxLength={160} value={editor.subject} data-filled={Boolean(editor.subject.trim())}
+            onChange={(event) => update({ subject: event.target.value })} />
         </label>}
         <label className="field-label">
           <span className="flex justify-between gap-2">
             {email ? 'Body' : 'Message'}
             <span className={overLimit ? 'text-red-800' : 'font-normal text-slate-500'}>{editor.body.length} / {limit}</span>
           </span>
-          <textarea className="field-input" rows={email ? 6 : 5} maxLength={limit} value={editor.body}
+          <textarea className="field-input leading-relaxed" rows={5} maxLength={limit} value={editor.body}
+            data-filled={Boolean(editor.body.trim())}
+            placeholder="Your editable draft will appear here."
             onChange={(event) => update({ body: event.target.value })} />
         </label>
         {email && (
-          <div className="space-y-1.5">
-            <span className="field-label">Attachments</span>
+          <details className="popup-details" open={Boolean(editor.attachments.length)}>
+            <summary className="disclosure-heading text-sm font-semibold">
+              <span className="mr-auto">Attachments</span>
+              <span className="text-xs font-normal text-slate-600">{editor.attachments.length} selected</span>
+            </summary>
+            <div className="disclosure-content space-y-2">
             {files.map((file) => (
               <label key={file.id} className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" className="accent-teal-800" checked={editor.attachments.includes(file.id)}
@@ -217,9 +262,11 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
               </label>
             ))}
             {!files.length && <p className="text-sm text-slate-600">Add attachments in Options under Outreach.</p>}
-          </div>
+            </div>
+          </details>
         )}
-        <div className="flex gap-2">
+      </section>
+        <div className="draft-actions">
           <button type="button" className="primary-button flex-1" disabled={!editor.body.trim() || overLimit || site !== editor.channel}
             onClick={() => void act('OUTREACH_INSERT')}>
             {busy === 'OUTREACH_INSERT' ? 'Inserting…' : 'Insert draft'}
@@ -228,11 +275,17 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
           <button type="button" className="secondary-button" disabled={!editor.body && !editor.subject}
             onClick={() => update({ subject: '', body: '' })}>Clear</button>
         </div>
+      </>}
       </fieldset>
-      <div className="mt-3 text-sm text-slate-600" aria-live="polite">
-        {feedback ? <p className={feedback.error ? 'text-red-800' : 'text-slate-700'}>{feedback.text}</p>
-          : <p>{email ? 'Review and send the draft in Gmail.' : 'Open the intended LinkedIn composer before inserting.'}</p>}
+      <div className="mt-2 space-y-2" aria-live="polite">
+        {feedback && <p className="popup-status" data-tone={feedback.error ? 'error' : 'success'}>{feedback.text}</p>}
+        {editor.body.trim() && site !== editor.channel && (
+          <p className="popup-status">Open {email ? 'Gmail' : 'LinkedIn'} in this tab to insert the draft.</p>
+        )}
+        {!feedback && editor.body.trim() && site === editor.channel && (
+          <p className="popup-status">{email ? 'Review and send the draft in Gmail.' : 'Open the intended LinkedIn composer before inserting.'}</p>
+        )}
       </div>
-    </section>
+    </div>
   );
 }

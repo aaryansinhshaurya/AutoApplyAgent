@@ -81,13 +81,10 @@ export default function ProviderPage() {
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
-      <header className="mb-7">
-        <h1 className="text-3xl font-semibold tracking-tight">AI providers</h1>
-        <p className="mt-2 text-sm text-slate-600">AutoApplyAgent tries enabled providers in this order.</p>
-        <p className="mt-1 text-sm text-slate-600">
-          Cloud providers receive unresolved questions and relevant profile excerpts. Ollama runs on this device.
-        </p>
+    <main className="settings-page">
+      <header className="page-heading">
+        <h1>AI providers</h1>
+        <p>Enabled providers are tried in the order shown. Cloud providers receive the questions and relevant profile excerpts. Ollama runs on this device.</p>
       </header>
       <form onSubmit={(event) => void submit(event)}>
         <fieldset disabled={!settings || saving} className="space-y-4">
@@ -96,18 +93,22 @@ export default function ProviderPage() {
             return (
               <section key={id} className="card p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-base font-semibold">{PROVIDER_LABELS[id]}</h2>
+                  <h2 className="flex items-center gap-2 text-base font-semibold">
+                    <span className="status-dot" data-active={config.enabled} aria-hidden="true" />
+                    {PROVIDER_LABELS[id]}
+                  </h2>
                   <label className="flex items-center gap-2 text-sm text-slate-700">
-                    <input type="checkbox" checked={config.enabled} className="accent-teal-800"
+                    <span className="text-xs font-medium">{config.enabled ? 'Enabled' : 'Disabled'}</span>
+                    <input type="checkbox" role="switch" aria-label={`Enable ${PROVIDER_LABELS[id]}`} checked={config.enabled} className="toggle"
                       onChange={(event) => update(id, { enabled: event.target.checked })} />
-                    Enabled
                   </label>
                 </div>
                 <p className="mt-1 text-sm text-slate-600">{PROVIDER_DESCRIPTION[id]}</p>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <label className="field-label">
                     Model
-                    <input className="field-input" value={config.model} required maxLength={128}
+                    <input className="field-input" value={config.model} data-filled={Boolean(config.model.trim())}
+                      required maxLength={128}
                       spellCheck={false} onChange={(event) => update(id, { model: event.target.value })} />
                   </label>
                   {id !== 'ollama' && (
@@ -115,6 +116,7 @@ export default function ProviderPage() {
                       <label className="field-label">
                         {id === 'cloudflare' ? 'API token' : 'API key'}
                         <input className="field-input" type="password" autoComplete="new-password" maxLength={512}
+                          data-filled={Boolean(keys[id]?.trim() || (settings[id].hasKey && !remove[id]))}
                           placeholder={settings[id].hasKey ? 'Credential saved' : id === 'cloudflare' ? 'Enter API token' : 'Enter API key'}
                           disabled={remove[id]} value={keys[id] ?? ''} onChange={(event) => {
                             setStatus('');
@@ -136,7 +138,7 @@ export default function ProviderPage() {
                   {id === 'cloudflare' && (
                     <label className="field-label">
                       Account ID
-                      <input className="field-input" spellCheck={false}
+                      <input className="field-input" spellCheck={false} data-filled={Boolean(settings.cloudflare.accountId)}
                         required={settings.cloudflare.enabled} pattern="[0-9a-fA-F]{32}" maxLength={32}
                         value={settings.cloudflare.accountId} onChange={(event) => {
                           const accountId = event.target.value.trim();
@@ -157,13 +159,13 @@ export default function ProviderPage() {
             );
           })}
         </fieldset>
-        <div className="mt-5 flex flex-wrap items-center gap-4">
+        <div className="form-actions settings-actions">
+          <p aria-live="polite" className={`text-sm ${error ? 'text-red-800' : 'text-slate-700'}`}>
+            {error || status || 'Credentials are saved on this device.'}
+          </p>
           <button type="submit" className="primary-button" disabled={!settings || saving}>
             {saving ? 'Saving…' : 'Save providers'}
           </button>
-          <p aria-live="polite" className={`text-sm ${error ? 'text-red-800' : 'text-teal-800'}`}>
-            {error || status}
-          </p>
         </div>
       </form>
     </main>

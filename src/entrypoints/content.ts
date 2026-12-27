@@ -58,10 +58,10 @@ export default defineContentScript({
               ? await adapter.fill(target, resolution.value, target.field.type === 'file' ? message.resume : undefined)
               : { fieldId, status: 'skipped', reason: 'Needs review' };
             if (result.reason !== 'Existing answer') {
-              const state = result.status === 'ok' ? (resolution.source === 'llm' ? 'ai-draft' : 'filled') : 'review';
+              const state = result.status === 'ok' && resolution.source !== 'unresolved' ? resolution.source : 'review';
               highlight(target.fileAnchor ?? target.control, state);
             }
-            results.push(result);
+            results.push(result.status === 'ok' ? { ...result, source: resolution.source } : result);
           } catch {
             highlight(target.control, 'review');
             results.push({ fieldId, status: 'failed', reason: 'Could not fill this field' });

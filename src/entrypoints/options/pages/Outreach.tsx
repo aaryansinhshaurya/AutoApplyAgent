@@ -63,38 +63,48 @@ export default function OutreachPage() {
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
-      <header className="mb-7">
-        <h1 className="text-3xl font-semibold tracking-tight">Outreach</h1>
-        <p className="mt-2 text-sm text-slate-600">Set defaults for your LinkedIn messages and Gmail drafts.</p>
+    <main className="settings-page">
+      <header className="page-heading">
+        <h1>Outreach</h1>
+        <p>Set your templates, signature, and attachments for LinkedIn messages and Gmail drafts.</p>
       </header>
       <form onSubmit={(event) => void save(event)}>
         <fieldset disabled={!ready || busy} className="space-y-4">
           <section className="card grid gap-4 p-5">
+            <h2 className="text-base font-semibold">Writing preferences</h2>
             <label className="field-label">Default goal
-              <input className="field-input" maxLength={450} value={settings.goal} onChange={(event) => update({ goal: event.target.value })} />
+              <input className="field-input" maxLength={450} value={settings.goal} data-filled={Boolean(settings.goal.trim())}
+                onChange={(event) => update({ goal: event.target.value })} />
             </label>
             <label className="field-label">LinkedIn template
               <textarea className="field-input" rows={4} maxLength={1700} value={settings.linkedinTemplate}
+                data-filled={Boolean(settings.linkedinTemplate.trim())}
                 placeholder="Optional example or tone instructions"
                 onChange={(event) => update({ linkedinTemplate: event.target.value })} />
             </label>
             <label className="field-label">Email template
               <textarea className="field-input" rows={4} maxLength={1700} value={settings.emailTemplate}
+                data-filled={Boolean(settings.emailTemplate.trim())}
                 placeholder="Optional example or tone instructions"
                 onChange={(event) => update({ emailTemplate: event.target.value })} />
             </label>
             <label className="field-label">Signature
               <textarea className="field-input" rows={3} maxLength={240} value={settings.signature}
+                data-filled={Boolean(settings.signature.trim())}
                 onChange={(event) => update({ signature: event.target.value })} />
             </label>
+          </section>
+          <section className="card grid gap-3 p-5">
+            <h2 className="text-base font-semibold">LinkedIn length limits</h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="field-label">LinkedIn connection note limit
                 <input type="number" className="field-input" required min={50} max={300} value={settings.linkedInNoteLimit}
+                  data-filled={Boolean(settings.linkedInNoteLimit)}
                   onChange={(event) => update({ linkedInNoteLimit: Number(event.target.value) })} />
               </label>
               <label className="field-label">LinkedIn message drafting limit
                 <input type="number" className="field-input" required min={100} max={3000} value={settings.linkedInMessageLimit}
+                  data-filled={Boolean(settings.linkedInMessageLimit)}
                   onChange={(event) => update({ linkedInMessageLimit: Number(event.target.value) })} />
               </label>
             </div>
@@ -108,7 +118,7 @@ export default function OutreachPage() {
               Select my saved resume for new email drafts
             </label>
             <label className="field-label">Additional files
-              <input type="file" multiple className="field-input" disabled={settings.files.length >= MAX_OUTREACH_FILES}
+              <input type="file" multiple className="field-input file-input" disabled={settings.files.length >= MAX_OUTREACH_FILES}
                 onChange={(event) => {
                   const files = Array.from(event.target.files ?? []);
                   event.target.value = '';
@@ -116,7 +126,7 @@ export default function OutreachPage() {
                 }} />
             </label>
             {settings.files.map(({ id, file }) => (
-              <div key={id} className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 px-3 py-2">
+              <div key={id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2">
                 <span className="break-all text-sm">{file.name}</span>
                 <button type="button" className="secondary-button" onClick={() => update({ files: settings.files.filter((entry) => entry.id !== id) })}>
                   Remove
@@ -125,9 +135,9 @@ export default function OutreachPage() {
             ))}
           </section>
         </fieldset>
-        <div className="mt-5 flex flex-wrap items-center gap-4">
+        <div className="form-actions settings-actions">
+          <p aria-live="polite" className={`text-sm ${feedback?.error ? 'text-red-800' : 'text-slate-700'}`}>{feedback?.text}</p>
           <button type="submit" className="primary-button" disabled={!ready || busy}>{busy ? 'Working…' : 'Save outreach settings'}</button>
-          <p aria-live="polite" className={`text-sm ${feedback?.error ? 'text-red-800' : 'text-teal-800'}`}>{feedback?.text}</p>
         </div>
       </form>
     </main>

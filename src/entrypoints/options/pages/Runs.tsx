@@ -15,13 +15,16 @@ function RunDetails({ run }: { run: Trace }) {
   const filled = run.fillResults.filter(({ status }) => status === 'ok').length;
 
   return (
-    <details className="card group overflow-hidden">
-      <summary className="cursor-pointer px-5 py-4 marker:text-teal-800 focus-visible:outline-2 focus-visible:outline-teal-700">
-        <span className="ml-2 font-semibold">{new Date(run.ts).toLocaleString()}</span>
-        <span className="ml-3 text-sm text-slate-600">{filled} filled · {run.fields.length} scanned</span>
-        {run.url && <span className="mt-1 ml-5 block truncate text-sm text-slate-600" title={run.url}>{run.url}</span>}
+    <details className="card">
+      <summary className="disclosure-heading">
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold" title={run.url}>{run.url || 'Application run'}</span>
+          <time className="mt-0.5 block text-xs text-slate-600" dateTime={new Date(run.ts).toISOString()}>{new Date(run.ts).toLocaleString()}</time>
+        </span>
+        {run.fields.length > 0 && <meter className="completion-meter" aria-label="Application fields filled"
+          min={0} max={run.fields.length} value={filled} />}
       </summary>
-      <div className="space-y-4 border-t border-stone-200 px-5 py-4">
+      <div className="disclosure-content space-y-4">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-4">
           <div><dt className="text-slate-600">Adapter</dt><dd className="font-medium">{run.adapter}</dd></div>
           <div><dt className="text-slate-600">AI requests</dt><dd className="font-medium">{run.llm.calls}</dd></div>
@@ -30,30 +33,33 @@ function RunDetails({ run }: { run: Trace }) {
         </dl>
         <ul className="flex flex-wrap gap-2">
           {Object.entries(SOURCES).map(([source, label]) => (
-            <li key={source} className="rounded-md bg-stone-100 px-2 py-1 text-xs text-slate-700">
+            <li key={source} className="source-chip" data-source={source}>
               {label} <span className="font-semibold">{run.bySource[source as keyof typeof SOURCES]}</span>
             </li>
           ))}
         </ul>
         {run.errors.length > 0 && (
-          <ul className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
-            {run.errors.map((error, index) => <li key={index}>{error}</li>)}
+          <ul className="space-y-2">
+            {run.errors.map((error, index) => <li key={index} className="notice" data-tone="warning">{error}</li>)}
           </ul>
         )}
         {run.fields.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-stone-200 text-slate-600">
-                <tr><th className="px-2 py-2">Field</th><th className="px-2 py-2">Outcome</th></tr>
+            <table className="records">
+              <thead>
+                <tr><th scope="col">Field</th><th scope="col">Outcome</th></tr>
               </thead>
               <tbody>
                 {run.fields.map((field) => {
                   const result = resultByField.get(field.id);
                   const outcome = result?.reason ?? (result?.status === 'ok' ? 'Filled' : 'Not reached');
                   return (
-                    <tr key={field.id} className="border-b border-stone-100 last:border-0">
-                      <td className="break-words px-2 py-2">{field.label || field.autocomplete || field.type}</td>
-                      <td className="px-2 py-2 text-slate-700">{outcome}</td>
+                    <tr key={field.id}>
+                      <td className="break-words">{field.label || field.autocomplete || field.type}</td>
+                      <td className="text-slate-700">
+                        {outcome}
+                        {result?.source && <span className="source-chip ml-2" data-source={result.source}>{SOURCES[result.source]}</span>}
+                      </td>
                     </tr>
                   );
                 })}
@@ -82,13 +88,20 @@ export default function RunsPage() {
   }, []);
 
   return (
-    <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
-      <h1 className="text-3xl font-semibold tracking-tight">Runs</h1>
-      <p className="mt-2 text-sm text-slate-600">The latest 200 autofill runs saved on this device.</p>
+    <main className="settings-page">
+      <header className="page-heading">
+        <h1>Runs</h1>
+        <p>Review which fields were filled and which still need attention. The latest 200 runs are saved on this device.</p>
+      </header>
       <div className="mt-6 space-y-3" aria-live="polite">
-        {error && <p className="text-sm text-red-800">{error}</p>}
-        {!runs && !error && <p className="text-sm text-slate-600">Loading runs…</p>}
-        {runs?.length === 0 && <p className="card p-5 text-sm text-slate-600">No autofill runs yet.</p>}
+        {error && <p className="notice" data-tone="error">{error}</p>}
+        {!runs && !error && <p className="notice">Loading runs…</p>}
+        {runs?.length === 0 && (
+          <div className="card p-5">
+            <h2 className="text-base font-semibold">No autofill runs yet</h2>
+            <p className="mt-1 text-sm text-slate-600">Open an application and click Fill this page to start a run.</p>
+          </div>
+        )}
         {runs?.map((run) => <RunDetails key={run.id} run={run} />)}
       </div>
     </main>

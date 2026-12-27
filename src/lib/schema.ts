@@ -38,6 +38,7 @@ export const FillResultSchema = z.object({
   fieldId: z.string(),
   status: z.enum(['ok', 'failed', 'skipped']),
   reason: z.string().optional(),
+  source: ResolutionSourceSchema.optional(),
 });
 export type FillResult = z.infer<typeof FillResultSchema>;
 

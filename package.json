@@ -9,8 +9,11 @@
     "postinstall": "wxt prepare"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^6.0.1",
+    "@fontsource/instrument-serif": "^6.0.0",
     "@huggingface/transformers": "4.2.0",
     "dexie": "^4.2.1",
+    "lucide-react": "^1.96.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^4.1.0"
