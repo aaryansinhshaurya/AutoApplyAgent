@@ -1,4 +1,5 @@
-import { WorkModeSchema, type Education, type Profile, type ProfileResume, type WorkRole } from './schema';
+import { normalizeLabel } from './normalize';
+import { ProfileSchema, WorkModeSchema, type Education, type Profile, type ProfileResume, type WorkRole } from './schema';
 
 export function latestFirst<T extends { start: string }>(entries: readonly T[]): T[] {
   return [...entries].sort((left, right) => right.start.localeCompare(left.start));
@@ -27,6 +28,54 @@ export function newWorkRole(): WorkRole {
     id: crypto.randomUUID(), title: '', employer: '', employmentType: '', location: '',
     start: '', end: '', current: false, salary: '', description: '',
   };
+}
+
+export function newResume(): ProfileResume {
+  return { id: crypto.randomUUID(), name: '', url: '', text: '' };
+}
+
+export function prepareProfile(profile: Profile): Profile {
+  const answers = profile.answers.map(({ label, answer }) => ({ label: label.trim(), answer: answer.trim() }))
+    .filter(({ label, answer }) => label || answer);
+  if (answers.some(({ label, answer }) => !normalizeLabel(label) || !answer)) {
+    throw new Error('Each saved answer needs a field label and an answer.');
+  }
+  if (new Set(answers.map(({ label }) => normalizeLabel(label))).size !== answers.length) {
+    throw new Error('Give each saved answer a different field label.');
+  }
+
+  const education = latestFirst(profile.education.filter(({ id: _id, ...entry }) =>
+    Object.values(entry).some((value) => value.trim())));
+  const workHistory = latestFirst(profile.workHistory.filter(({ id: _id, current, ...entry }) =>
+    current || Object.values(entry).some((value) => value.trim())));
+  if (education.some(({ start, end }) => start && end && start > end) ||
+      workHistory.some(({ start, end, current }) => !current && start && end && start > end)) {
+    throw new Error('An end month must be on or after the start month.');
+  }
+
+  const resumes = profile.resumes.filter(({ name, url, text, file }) => name.trim() || url.trim() || text.trim() || file)
+    .map((resume) => ({ ...resume, url: resume.url.trim() }));
+  if (resumes.some(({ name }) => !name.trim())) {
+    throw new Error('Give each resume a name.');
+  }
+  for (const [name, records] of Object.entries({ education, workHistory, resumes })) {
+    if (new Set(records.map(({ id }) => id)).size !== records.length) {
+      throw new Error(`Each ${name} entry needs a unique ID. Omit the ID to create a new entry.`);
+    }
+  }
+
+  const parsed = ProfileSchema.safeParse({
+    ...profile,
+    education,
+    workHistory,
+    resumes,
+    defaultResumeId: resumes.some(({ id }) => id === profile.defaultResumeId) ? profile.defaultResumeId : resumes[0]?.id,
+    answers,
+  });
+  if (!parsed.success) {
+    throw new Error('Review the dates and make sure resume links start with http:// or https://.');
+  }
+  return parsed.data;
 }
 
 // Fixed UUIDs keep migrated records stable across reads until the profile is saved.

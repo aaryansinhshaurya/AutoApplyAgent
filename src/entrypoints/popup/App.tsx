@@ -3,7 +3,7 @@ import { ArrowRight, CircleAlert, Globe, Info, Settings, X } from 'lucide-react'
 import { launcherTarget } from '../../lib/launcher';
 import { FillMessage, FillReply, ProgressMessage, type Progress } from '../../lib/messages';
 import { defaultResume } from '../../lib/profile';
-import { loadProfile, loadProgress } from '../../lib/storage';
+import { loadProfile, loadProgress, PROFILE_STORAGE_KEY } from '../../lib/storage';
 import Brand from '../../ui/Brand';
 import OutreachPanel from './Outreach';
 
@@ -80,13 +80,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    void loadProfile().then((profile) => {
-      if (!active) return;
-      setResumeChoices(profile.resumes.map(({ id, name }) => ({ id, name })));
-      setResumeId(defaultResume(profile)?.id ?? '');
-    }).catch(() => {});
-    return () => { active = false; };
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
+      void loadProfile().then((profile) => {
+        if (request !== revision) return;
+        setResumeChoices(profile.resumes.map(({ id, name }) => ({ id, name })));
+        setResumeId(defaultResume(profile)?.id ?? '');
+      }).catch(() => {});
+    };
+    const onChange: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (changes, area) => {
+      if (area === 'local' && changes[PROFILE_STORAGE_KEY]) refresh();
+    };
+    chrome.storage.onChanged.addListener(onChange);
+    refresh();
+    return () => {
+      revision++;
+      chrome.storage.onChanged.removeListener(onChange);
+    };
   }, []);
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BriefcaseBusiness, FileText, GraduationCap, Pencil, Plus, X, type LucideIcon } from 'lucide-react';
-import { defaultResume, newEducation, newWorkRole, profileWorkModes } from '../../../lib/profile';
+import { defaultResume, newEducation, newResume, newWorkRole, profileWorkModes } from '../../../lib/profile';
 import { WorkModeSchema, type Profile, type ProfileResume } from '../../../lib/schema';
 
 type UpdateProfile = (update: (profile: Profile) => Profile) => void;
@@ -165,7 +165,7 @@ export function ResumeRecords({ profile, update, onFile }: {
   const active = defaultResume(profile)?.id;
   return <RecordList title="Resumes" icon={FileText} addLabel="Add resume" records={profile.resumes}
     onAdd={() => {
-      const entry: ProfileResume = { id: crypto.randomUUID(), name: '', url: '', text: '' };
+      const entry = newResume();
       update((current) => ({ ...current, resumes: [...current.resumes, entry] }));
       return entry;
     }}

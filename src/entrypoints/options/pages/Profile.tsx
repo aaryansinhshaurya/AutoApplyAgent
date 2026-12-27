@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { normalizeLabel, yesNo } from '../../../lib/normalize';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { yesNo } from '../../../lib/normalize';
 import { readFileAsBase64 } from '../../../lib/files';
-import { PROFILE_GROUPS, type ProfileKey } from '../../../lib/profile-keys';
-import { latestFirst } from '../../../lib/profile';
-import { EMPTY_PROFILE, MAX_RESUME_BYTES, ProfileSchema, type Profile } from '../../../lib/schema';
+import { PROFILE_GROUPS, STRUCTURED_PROFILE_KEYS, type ProfileKey } from '../../../lib/profile-keys';
+import { latestFirst, prepareProfile } from '../../../lib/profile';
+import { exportProfileJson, importProfileJson, profileJsonTemplate } from '../../../lib/profile-json';
+import { EMPTY_PROFILE, MAX_RESUME_BYTES, type Profile } from '../../../lib/schema';
 import { loadProfile, saveProfile } from '../../../lib/storage';
 import { EducationRecords, ResumeRecords, WorkPreferences, WorkRecords } from './ProfileRecords';
 
@@ -22,10 +23,17 @@ const FIELD_EXAMPLES: Partial<Record<ProfileKey, string>> = {
 };
 
 type AnswerRow = Profile['answers'][number] & { id: string };
-const STRUCTURED_FIELDS = new Set<ProfileKey>([
-  'school', 'degree', 'program', 'major', 'schoolLocation', 'educationStartMonthYear', 'educationEndMonthYear',
-  'currentTitle', 'currentEmployer', 'previousTitle', 'previousEmployer', 'resumeUrl', 'skills', 'workMode', 'relocationCities',
-]);
+
+function downloadJson(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile>(EMPTY_PROFILE);
@@ -33,8 +41,12 @@ export default function ProfilePage() {
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
+  const [readingJson, setReadingJson] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const jsonInput = useRef<HTMLInputElement>(null);
+  const busy = saving || readingFile || readingJson;
+
   useEffect(() => {
     void loadProfile().then((stored) => {
       setProfile({ ...stored, education: latestFirst(stored.education), workHistory: latestFirst(stored.workHistory) });
@@ -56,6 +68,33 @@ export default function ProfilePage() {
   function updateAnswer(id: string, key: 'label' | 'answer', value: string) {
     setStatus('');
     setAnswers((rows) => rows.map((row) => row.id === id ? { ...row, [key]: value } : row));
+  }
+
+  async function importJson(file: File) {
+    if (!ready || busy) return;
+    setReadingJson(true);
+    setStatus('');
+    setError('');
+    try {
+      const imported = importProfileJson(await file.text());
+      setProfile(imported);
+      setAnswers(imported.answers.map((answer) => ({ ...answer, id: crypto.randomUUID() })));
+      setStatus('Profile loaded from JSON. Click Save profile to apply it.');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'The profile JSON could not be read.');
+    } finally {
+      setReadingJson(false);
+    }
+  }
+
+  function exportJson() {
+    setStatus('');
+    setError('');
+    try {
+      downloadJson('autoapplyagent-profile.json', exportProfileJson({ ...profile, answers }));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'The profile JSON could not be exported.');
+    }
   }
 
   async function selectResume(id: string, file: File) {
@@ -84,50 +123,20 @@ export default function ProfilePage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || saving || readingFile) return;
+    if (!ready || busy) return;
     setError('');
     setStatus('');
-    const populated = answers.map(({ label, answer }) => ({ label: label.trim(), answer: answer.trim() }))
-      .filter(({ label, answer }) => label || answer);
-    if (populated.some(({ label, answer }) => !normalizeLabel(label) || !answer)) {
-      setError('Each saved answer needs a field label and an answer.');
-      return;
-    }
-    if (new Set(populated.map(({ label }) => normalizeLabel(label))).size !== populated.length) {
-      setError('Give each saved answer a different field label.');
-      return;
-    }
-
-    const education = latestFirst(profile.education.filter(({ id: _id, ...entry }) => Object.values(entry).some((value) => value.trim())));
-    const workHistory = latestFirst(profile.workHistory.filter(({ id: _id, current, ...entry }) =>
-      current || Object.values(entry).some((value) => value.trim())));
-    if (education.some(({ start, end }) => start && end && start > end) ||
-        workHistory.some(({ start, end, current }) => !current && start && end && start > end)) {
-      setError('An end month must be on or after the start month.');
-      return;
-    }
-    const resumes = profile.resumes.filter(({ name, url, text, file }) => name.trim() || url.trim() || text.trim() || file)
-      .map((resume) => ({ ...resume, url: resume.url.trim() }));
-    if (resumes.some(({ name }) => !name.trim())) {
-      setError('Give each resume a name.');
-      return;
-    }
-    const parsed = ProfileSchema.safeParse({
-      ...profile,
-      education,
-      workHistory,
-      resumes,
-      defaultResumeId: resumes.some(({ id }) => id === profile.defaultResumeId) ? profile.defaultResumeId : resumes[0]?.id,
-      answers: populated,
-    });
-    if (!parsed.success) {
-      setError('Review the dates and make sure resume links start with http:// or https://.');
+    let prepared: Profile;
+    try {
+      prepared = prepareProfile({ ...profile, answers });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'The profile contains invalid details.');
       return;
     }
     setSaving(true);
     try {
-      await saveProfile(parsed.data);
-      setProfile(parsed.data);
+      await saveProfile(prepared);
+      setProfile(prepared);
       setStatus('Profile saved');
     } catch {
       setError('Chrome could not save the profile.');
@@ -153,15 +162,37 @@ export default function ProfilePage() {
       >
         <div className="form-actions profile-actions">
           <p aria-live="polite" className="save-status" data-tone={error ? 'error' : status ? 'success' : undefined}>
-            {error || status || (readingFile ? 'Reading resume…' : !ready ? 'Loading profile…' : '')}
+            {error || status || (readingJson ? 'Reading profile JSON…' : readingFile ? 'Reading resume…' : !ready ? 'Loading profile…' : '')}
           </p>
-          <button type="submit" className="primary-button" disabled={!ready || saving || readingFile}>
+          <button type="submit" className="primary-button" disabled={!ready || busy}>
             {saving ? 'Saving…' : 'Save profile'}
           </button>
         </div>
-        <fieldset disabled={!ready || saving || readingFile} className="space-y-4">
+        <fieldset disabled={!ready || busy} className="space-y-4">
+          <section className="card space-y-3 p-4">
+            <h2>Profile JSON</h2>
+            <p className="text-sm text-slate-600">Import a file to populate this editor. Exports include your profile details and resume files.</p>
+            <input
+              ref={jsonInput}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Choose a profile JSON file"
+              hidden
+              onChange={({ currentTarget }) => {
+                const file = currentTarget.files?.[0];
+                currentTarget.value = '';
+                if (file) void importJson(file);
+              }}
+            />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="secondary-button compact-button" onClick={() => jsonInput.current?.click()}>Import JSON</button>
+              <button type="button" className="secondary-button compact-button" onClick={exportJson}>Export JSON</button>
+              <button type="button" className="secondary-button compact-button"
+                onClick={() => downloadJson('autoapplyagent-profile-template.json', profileJsonTemplate())}>Download template</button>
+            </div>
+          </section>
           {PROFILE_GROUPS.map((group) => {
-            const fields = group.fields.filter(({ key }) => !STRUCTURED_FIELDS.has(key));
+            const fields = group.fields.filter(({ key }) => !STRUCTURED_PROFILE_KEYS.has(key));
             const title = group.title === 'Education' ? 'Additional education details'
               : group.title === 'Experience' ? 'Additional experience details' : group.title;
             return (

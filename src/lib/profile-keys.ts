@@ -222,6 +222,11 @@ export const PROFILE_GROUPS = [
 
 export type ProfileKey = (typeof PROFILE_GROUPS)[number]['fields'][number]['key'];
 
+export const STRUCTURED_PROFILE_KEYS = new Set<ProfileKey>([
+  'school', 'degree', 'program', 'major', 'schoolLocation', 'educationStartMonthYear', 'educationEndMonthYear',
+  'currentTitle', 'currentEmployer', 'previousTitle', 'previousEmployer', 'resumeUrl', 'skills', 'workMode', 'relocationCities',
+]);
+
 export const PROFILE_FIELDS: readonly (ProfileFieldDefinition & { key: ProfileKey })[] =
   PROFILE_GROUPS.flatMap((group) =>
     group.fields.map((field) => ({

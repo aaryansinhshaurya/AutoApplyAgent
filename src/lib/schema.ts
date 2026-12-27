@@ -235,7 +235,7 @@ const HistoryDates = {
   start: MonthValue,
   end: MonthValue,
 };
-const EducationSchema = z.object({
+export const EducationSchema = z.object({
   id: z.uuid(),
   college: z.string().trim(),
   course: z.string().trim(),
@@ -244,7 +244,7 @@ const EducationSchema = z.object({
   location: z.string().trim(),
   ...HistoryDates,
 });
-const WorkRoleSchema = z.object({
+export const WorkRoleSchema = z.object({
   id: z.uuid(),
   title: z.string().trim(),
   employer: z.string().trim(),
@@ -255,7 +255,7 @@ const WorkRoleSchema = z.object({
   current: z.boolean(),
   ...HistoryDates,
 });
-const ProfileResumeSchema = z.object({
+export const ProfileResumeSchema = z.object({
   id: z.uuid(),
   name: z.string().trim().min(1).max(120),
   url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),

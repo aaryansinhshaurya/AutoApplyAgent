@@ -5,7 +5,7 @@ import {
   type OutreachEditor, type OutreachSettings, type Profile,
 } from './schema';
 
-const PROFILE_STORAGE_KEY = 'profile';
+export const PROFILE_STORAGE_KEY = 'profile';
 const progressKey = (tabId: number) => `fill-progress:${tabId}`;
 
 export async function loadProfile(): Promise<Profile> {
