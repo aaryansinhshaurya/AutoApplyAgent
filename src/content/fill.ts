@@ -6,6 +6,7 @@ import { isOccupied, type FieldTarget } from './extract';
 // Give a custom dropdown time to render its menu after opening or filtering.
 const DROPDOWN_WAIT_MS = 500;
 const DROPDOWN_POLL_MS = 50;
+type OptionReader = (control: HTMLElement) => HTMLElement[];
 
 function interactable(control: HTMLElement): boolean {
   return control.isConnected && enabled(control) &&
@@ -59,10 +60,10 @@ function fillChoices(target: FieldTarget, values: string[]): boolean {
   return controls.every((control) => control.checked);
 }
 
-async function dropdownOption(control: HTMLElement, value: string): Promise<HTMLElement | undefined> {
+async function dropdownOption(control: HTMLElement, value: string, readOptions: OptionReader): Promise<HTMLElement | undefined> {
   const deadline = performance.now() + DROPDOWN_WAIT_MS;
   do {
-    const options = customOptions(control);
+    const options = readOptions(control);
     const index = findOption(
       options.map((option) => compactText(option.textContent ?? '')),
       options.map((option) => option.getAttribute('data-value') ?? ''),
@@ -74,22 +75,22 @@ async function dropdownOption(control: HTMLElement, value: string): Promise<HTML
   } while (performance.now() < deadline);
 }
 
-async function fillCustomSelect(control: HTMLElement, value: string): Promise<boolean> {
+async function fillCustomSelect(control: HTMLElement, value: string, readOptions: OptionReader): Promise<boolean> {
   if (!visible(control) || !enabled(control)) return false;
   if (control.getAttribute('aria-expanded') !== 'true') {
     control.focus({ preventScroll: true });
     control.click();
-    if (control.getAttribute('aria-expanded') !== 'true' && !customOptions(control).length) {
+    if (control.getAttribute('aria-expanded') !== 'true' && !readOptions(control).length) {
       control.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, composed: true }));
     }
   }
 
-  let option = await dropdownOption(control, value);
+  let option = await dropdownOption(control, value, readOptions);
   const input = control instanceof HTMLInputElement ? control : control.querySelector('input');
   if (!option && input && enabled(input) && visible(input) && !input.value) {
     setNativeValue(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-    option = await dropdownOption(control, value);
+    option = await dropdownOption(control, value, readOptions);
     if (!option && input.isConnected && input.value === value) {
       setNativeValue(input, '');
       input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -128,10 +129,13 @@ export async function fillField(
   target: FieldTarget,
   value: Resolution['value'],
   resume?: ResumeFile,
+  readOptions: OptionReader = customOptions,
 ): Promise<FillResult> {
   const { field, control } = target;
   const fieldId = field.id;
-  if (!interactable(control)) {
+  const anchoredFile = field.type === 'file' && control.isConnected && enabled(control) &&
+    target.fileAnchor?.isConnected && visible(target.fileAnchor);
+  if (!interactable(control) && !anchoredFile) {
     return { fieldId, status: 'failed', reason: 'Field became unavailable' };
   }
   if (isOccupied(target)) return { fieldId, status: 'skipped', reason: 'Existing answer' };
@@ -148,7 +152,7 @@ export async function fillField(
   } else if (field.type === 'radio' || field.type === 'checkbox') {
     filled = fillChoices(target, values);
   } else if (field.type === 'custom-select') {
-    filled = values.length === 1 && await fillCustomSelect(control, values[0]);
+    filled = values.length === 1 && await fillCustomSelect(control, values[0], readOptions);
   } else if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
     const text = values[0];
     const fits = control.maxLength < 0 || text.length <= control.maxLength;

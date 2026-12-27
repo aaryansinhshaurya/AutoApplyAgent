@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
-  FieldSchema, FillResultSchema, ProviderStatusSchema, ProviderUpdateSchema, ResolutionSchema, ResumeFileSchema,
+  CacheEntrySchema, EmbeddingVectorSchema, FieldSchema, FillResultSchema, ProviderStatusSchema,
+  ProviderUpdateSchema, ResolutionSchema, ResumeFileSchema, TraceSchema,
 } from './schema';
 
 export const ExtractMessage = z.object({
@@ -26,6 +27,29 @@ export const ContentMessage = z.discriminatedUnion('type', [ExtractMessage, Cont
 
 export const FillMessage = z.object({ type: z.literal('FILL'), tabId: z.number().int().nonnegative() });
 export const FillReply = z.object({ runId: z.string() });
+
+export const MAX_EMBED_BATCH = 96;
+export const EmbedMessage = z.object({
+  type: z.literal('EMBED'),
+  texts: z.array(z.string().min(1).max(1600)).min(1).max(MAX_EMBED_BATCH),
+});
+export const EmbedReply = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), vectors: z.array(EmbeddingVectorSchema).max(MAX_EMBED_BATCH) }),
+  z.object({ ok: z.literal(false) }),
+]);
+
+// Send the correction only to the worker to compare with saved profile values.
+// Mapping records contain a profile key. They never contain the correction text.
+export const LearnMessage = z.object({
+  type: z.literal('LEARN'),
+  runId: z.string().uuid(),
+  fieldId: z.string(),
+  value: z.string().min(1).max(512),
+});
+
+export const HistoryMessage = z.object({ type: z.enum(['GET_RUNS', 'GET_CACHE', 'CLEAR_CACHE']) });
+export const RunsReply = z.object({ runs: z.array(TraceSchema) });
+export const CacheReply = z.object({ entries: z.array(CacheEntrySchema) });
 
 export const ProviderMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('GET_PROVIDERS') }),

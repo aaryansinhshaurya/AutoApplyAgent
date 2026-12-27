@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { PROFILE_FIELDS, type ProfileKey } from './profile-keys';
 
+export const ProfileKeySchema = z.enum(PROFILE_FIELDS.map(({ key }) => key as ProfileKey));
+export const ResolutionSourceSchema = z.enum(['cache', 'rules', 'embedding', 'llm', 'unresolved']);
+export const EmbeddingVectorSchema = z.array(z.number().finite()).length(384);
+
 export const FieldSchema = z.object({
   id: z.string(),
   frameId: z.number().int().nonnegative(),
@@ -22,8 +26,9 @@ export type Field = z.infer<typeof FieldSchema>;
 export const ResolutionSchema = z.object({
   fieldId: z.string(),
   value: z.union([z.string(), z.array(z.string()), z.null()]),
-  source: z.enum(['cache', 'rules', 'embedding', 'llm', 'unresolved']),
+  source: ResolutionSourceSchema,
   confidence: z.number().min(0).max(1),
+  profileKey: ProfileKeySchema.optional(),
 });
 export type Resolution = z.infer<typeof ResolutionSchema>;
 // Resolvers below this confidence are displayed for review without changing the field.
@@ -36,22 +41,35 @@ export const FillResultSchema = z.object({
 });
 export type FillResult = z.infer<typeof FillResultSchema>;
 
+export const LLMStatsSchema = z.object({
+  calls: z.number().int().nonnegative(),
+  ms: z.number().nonnegative(),
+  retries: z.number().int().nonnegative(),
+});
+export type LLMStats = z.infer<typeof LLMStatsSchema>;
+
 export const TraceSchema = z.object({
   id: z.string(),
+  tabId: z.number().int().nonnegative(),
   url: z.string(),
   adapter: z.string(),
   ts: z.number(),
   fields: z.array(FieldSchema),
   bySource: z.record(ResolutionSchema.shape.source, z.number().int().nonnegative()),
-  llm: z.object({
-    calls: z.number().int().nonnegative(),
-    ms: z.number().nonnegative(),
-    retries: z.number().int().nonnegative(),
-  }),
+  llm: LLMStatsSchema,
   fillResults: z.array(FillResultSchema),
   errors: z.array(z.string()),
 });
 export type Trace = z.infer<typeof TraceSchema>;
+
+export const CacheEntrySchema = z.object({
+  hash: z.string().regex(/^[a-f0-9]{64}$/),
+  label: z.string(),
+  profileKey: ProfileKeySchema,
+  hits: z.number().int().nonnegative(),
+  updatedAt: z.number().nonnegative(),
+});
+export type CacheEntry = z.infer<typeof CacheEntrySchema>;
 
 // Cap the resume payload sent through Chrome extension messaging.
 export const MAX_RESUME_BYTES = 5 * 1024 * 1024;
@@ -139,7 +157,7 @@ export const ProviderStatusSchema = ProviderSettingsSchema.extend({
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 
 export const ProfileSchema = z.object({
-  details: z.partialRecord(z.enum(PROFILE_FIELDS.map(({ key }) => key as ProfileKey)), z.string().trim()),
+  details: z.partialRecord(ProfileKeySchema, z.string().trim()),
   answers: z.array(z.object({ label: z.string().trim().min(1), answer: z.string().trim().min(1) })),
   resumeText: z.string(),
   projectsText: z.string().default(''),

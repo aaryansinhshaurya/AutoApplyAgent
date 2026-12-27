@@ -9,6 +9,12 @@ export type FieldTarget = {
   field: Field;
   control: HTMLElement;
   choices: HTMLInputElement[];
+  fileAnchor?: HTMLElement;
+};
+
+type ExtractOverrides = {
+  label?: (control: HTMLElement) => string | undefined;
+  fileAnchor?: (input: HTMLInputElement) => HTMLElement | undefined;
 };
 
 // Limit extension messages on unusually large pages.
@@ -37,7 +43,7 @@ function typeOf(control: HTMLElement): Field['type'] | undefined {
   if (control instanceof HTMLInputElement) return 'text';
 }
 
-function usable(control: HTMLElement, type: Field['type']): boolean {
+function usable(control: HTMLElement, type: Field['type'], fileAnchor?: HTMLElement): boolean {
   if (!enabled(control) || closestComposed(control, 'nav, footer, [role="search"]')) return false;
   if (type === 'custom-select' && control instanceof HTMLButtonElement && control.form && control.type === 'submit') {
     return false;
@@ -48,8 +54,9 @@ function usable(control: HTMLElement, type: Field['type']): boolean {
   if (visible(control)) return true;
 
   // File pickers and native choices can be hidden behind styled labels.
-  return ['file', 'radio', 'checkbox'].includes(type) && control instanceof HTMLInputElement &&
-    Array.from(control.labels ?? []).some(visible);
+  return (type === 'file' && Boolean(fileAnchor && visible(fileAnchor))) ||
+    (['file', 'radio', 'checkbox'].includes(type) && control instanceof HTMLInputElement &&
+      Array.from(control.labels ?? []).some(visible));
 }
 
 function choiceGroups(controls: HTMLElement[]): Map<HTMLInputElement, HTMLInputElement[]> {
@@ -96,13 +103,16 @@ export function isOccupied(target: FieldTarget): boolean {
     Boolean(control.value.trim());
 }
 
-export function extractFields(doc: Document, frameId: number, adapter: string): FieldTarget[] {
+export function extractFields(doc: Document, frameId: number, adapter: string, overrides: ExtractOverrides = {}): FieldTarget[] {
+  const fileAnchors = new Map<HTMLElement, HTMLElement>();
   const controls = elementsInOpenRoots(doc, CONTROLS).filter((element): element is HTMLElement => {
     if (!(element instanceof HTMLElement)) return false;
     const type = typeOf(element);
     if (type === 'custom-select' && !(element instanceof HTMLInputElement) &&
         element.querySelector('input[role="combobox"]')) return false;
-    return Boolean(type && usable(element, type));
+    const fileAnchor = type === 'file' && element instanceof HTMLInputElement ? overrides.fileAnchor?.(element) : undefined;
+    if (fileAnchor) fileAnchors.set(element, fileAnchor);
+    return Boolean(type && usable(element, type, fileAnchor));
   });
 
   const groups = choiceGroups(controls);
@@ -114,7 +124,7 @@ export function extractFields(doc: Document, frameId: number, adapter: string): 
     if (choices.length && choices[0] !== control) continue;
 
     const section = groupLabel(control);
-    const explicitLabel = readLabel(control);
+    const explicitLabel = overrides.label?.(control) || readLabel(control);
     const label = (choices.length > 1 ? section : explicitLabel) || explicitLabel ||
       compactText(control.getAttribute('name') ?? '');
     const autocomplete = control.getAttribute('autocomplete') ?? undefined;
@@ -147,7 +157,7 @@ export function extractFields(doc: Document, frameId: number, adapter: string): 
       multiple: choices.length > 1 && type === 'checkbox' ||
         control instanceof HTMLSelectElement && control.multiple,
     };
-    const target: FieldTarget = { field, control, choices };
+    const target: FieldTarget = { field, control, choices, fileAnchor: fileAnchors.get(control) };
     field.occupied = isOccupied(target);
     targets.push(target);
     if (targets.length >= MAX_FIELDS_PER_FRAME) break;

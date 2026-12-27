@@ -1,6 +1,7 @@
 import { detectAdapter } from '../content/adapters/registry';
 import { extractJobDescription, isOccupied, type FieldTarget } from '../content/extract';
 import { highlight } from '../content/highlight';
+import { watchCorrection } from '../content/learn';
 import { ApplyPlanReply, ContentMessage, ContextReply, ExtractReply } from '../lib/messages';
 import { MIN_FILL_CONFIDENCE, type FillResult } from '../lib/schema';
 
@@ -12,7 +13,8 @@ export default defineContentScript({
   main() {
     const adapter = detectAdapter(document);
     let scan: { runId: string; targets: Map<string, FieldTarget> } | undefined;
-    const scope = globalThis as typeof globalThis & { autoApplyAgentListener?: Listener };
+    const scope = globalThis as typeof globalThis & { autoApplyAgentCleanup?: () => void };
+    let corrections = new AbortController();
 
     const listener: Listener = (raw: unknown, sender, reply) => {
       if (sender.id !== chrome.runtime.id) return;
@@ -21,6 +23,8 @@ export default defineContentScript({
       const message = parsed.data;
 
       if (message.type === 'EXTRACT') {
+        corrections.abort();
+        corrections = new AbortController();
         const targets = adapter.extract(document, message.frameId);
         scan = { runId: message.runId, targets: new Map(targets.map((target) => [target.field.id, target])) };
         reply(ExtractReply.parse(targets.map(({ field }) => field)));
@@ -34,6 +38,7 @@ export default defineContentScript({
 
       const targets = scan?.runId === message.runId ? scan.targets : undefined;
       scan = undefined;
+      const correctionSignal = corrections.signal;
       void (async () => {
         const results: FillResult[] = [];
         for (const resolution of message.resolutions) {
@@ -54,7 +59,7 @@ export default defineContentScript({
               : { fieldId, status: 'skipped', reason: 'Needs review' };
             if (result.reason !== 'Existing answer') {
               const state = result.status === 'ok' ? (resolution.source === 'llm' ? 'ai-draft' : 'filled') : 'review';
-              highlight(target.control, state);
+              highlight(target.fileAnchor ?? target.control, state);
             }
             results.push(result);
           } catch {
@@ -62,14 +67,21 @@ export default defineContentScript({
             results.push({ fieldId, status: 'failed', reason: 'Could not fill this field' });
           }
         }
+        for (const result of results) {
+          const target = targets?.get(result.fieldId);
+          if (result.status === 'ok' && target) watchCorrection(target, message.runId, correctionSignal);
+        }
         reply(ApplyPlanReply.parse(results));
       })();
       return true;
     };
 
     // A toolbar action re-injects this script. Keep one receiver in each frame.
-    if (scope.autoApplyAgentListener) chrome.runtime.onMessage.removeListener(scope.autoApplyAgentListener);
-    scope.autoApplyAgentListener = listener;
+    scope.autoApplyAgentCleanup?.();
+    scope.autoApplyAgentCleanup = () => {
+      corrections.abort();
+      chrome.runtime.onMessage.removeListener(listener);
+    };
     chrome.runtime.onMessage.addListener(listener);
   },
 });

@@ -29,7 +29,7 @@ function keyFor(field: Field, label: string): ProfileKey | undefined {
   }
 }
 
-function profileValue(profile: Profile, key: ProfileKey): string {
+export function profileValue(profile: Profile, key: ProfileKey): string {
   const saved = profile.details[key];
   if (saved) return saved;
   if (key === 'fullName' && profile.details.firstName && profile.details.lastName) {
@@ -49,6 +49,20 @@ function compatible(field: Field, answer: string): boolean {
     matchingIndex(field.optionValues ?? [], answer) >= 0;
 }
 
+export function resolveProfileKey(
+  field: Field,
+  profile: Profile,
+  key: ProfileKey,
+  source: 'cache' | 'rules' | 'embedding',
+  confidence = RULE_CONFIDENCE,
+): Resolution | undefined {
+  if (field.occupied || field.type === 'file' ||
+      /\b(?:username|current-password|new-password|one-time-code)\b/i.test(field.autocomplete ?? '')) return;
+  const value = profileValue(profile, key);
+  if (!value || !compatible(field, value)) return;
+  return { fieldId: field.id, value, source, confidence, profileKey: key };
+}
+
 export function resolveWithRules(field: Field, profile: Profile): Resolution | undefined {
   if (field.occupied) return;
   const label = normalizeLabel(field.label);
@@ -60,8 +74,12 @@ export function resolveWithRules(field: Field, profile: Profile): Resolution | u
   const matchingAnswers = label ? profile.answers.filter((entry) => normalizeLabel(entry.label) === label) : [];
   if (matchingAnswers.length > 1) return;
 
+  const saved = matchingAnswers[0]?.answer;
+  if (saved) {
+    return compatible(field, saved)
+      ? { fieldId: field.id, value: saved, source: 'rules', confidence: RULE_CONFIDENCE }
+      : undefined;
+  }
   const key = keyFor(field, label);
-  const answer = matchingAnswers[0]?.answer ?? (key ? profileValue(profile, key) : '');
-  if (!answer || !compatible(field, answer)) return;
-  return { fieldId: field.id, value: answer, source: 'rules', confidence: RULE_CONFIDENCE };
+  return key ? resolveProfileKey(field, profile, key, 'rules') : undefined;
 }

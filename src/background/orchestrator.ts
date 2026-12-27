@@ -1,11 +1,13 @@
 import {
   ApplyPlanMessage, ApplyPlanReply, ContextMessage, ContextReply, ExtractMessage, ExtractReply, type Progress,
 } from '../lib/messages';
-import type { Field, FillResult, Resolution } from '../lib/schema';
+import { writeTrace } from '../lib/db';
+import type { Field, FillResult, Resolution, Trace } from '../lib/schema';
 import { loadProfile, publishProgress } from '../lib/storage';
 import { resolveFields } from './resolvers';
 import { configuredProviders, getLLMCandidates, resolveWithLLM } from './resolvers/llm';
 import { loadProviderSettings } from './providers/types';
+import { rememberSuccessfulMappings, traceUrl } from './resolvers/cache';
 
 const CONTENT_SCRIPT = 'content-scripts/content.js';
 
@@ -50,8 +52,23 @@ async function readJobDescription(tabId: number, runId: string, frames: FrameTar
 }
 
 export async function orchestrate(tabId: number, runId: string): Promise<void> {
-  const progress = (stage: Progress['stage'], data: Partial<Progress> = {}) =>
-    publishProgress({ type: 'PROGRESS', tabId, runId, stage, done: 0, total: 0, ...data });
+  const trace: Trace = {
+    id: runId,
+    tabId,
+    url: '',
+    adapter: 'None',
+    ts: Date.now(),
+    fields: [],
+    bySource: { cache: 0, rules: 0, embedding: 0, llm: 0, unresolved: 0 },
+    llm: { calls: 0, ms: 0, retries: 0 },
+    fillResults: [],
+    errors: [],
+  };
+  let traced = false;
+  const progress = (stage: Progress['stage'], data: Partial<Progress> = {}) => {
+    if (data.error) trace.errors.push(data.error);
+    return publishProgress({ type: 'PROGRESS', tabId, runId, stage, done: 0, total: 0, ...data });
+  };
 
   try {
     await progress('extract');
@@ -60,6 +77,7 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
       await progress('error', { error: 'Open a job application page in Chrome.' });
       return;
     }
+    trace.url = traceUrl(tab.url);
     if (!Object.values(profile.details).some(Boolean) && !profile.answers.length && !profile.resumeFile &&
         !profile.resumeText.trim() && !profile.projectsText.trim()) {
       await progress('error', { error: 'Save your details in Profile before filling a form.' });
@@ -77,6 +95,8 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
       return ExtractReply.parse(await chrome.tabs.sendMessage(tabId, message, frameAddress(frame)));
     }));
     const fields: Field[] = extracted.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
+    trace.fields = fields;
+    if (fields.length) trace.adapter = [...new Set(fields.map(({ adapter }) => adapter))].join(', ');
     if (extracted.every((result) => result.status === 'rejected')) {
       await progress('error', { error: 'The form changed during scanning. Try Fill again.' });
       return;
@@ -87,7 +107,8 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
     }
 
     await progress('resolve', { total: fields.length });
-    let resolutions = resolveFields(fields, profile);
+    const baseline = await resolveFields(fields, profile);
+    let resolutions = baseline.resolutions;
     const candidates = getLLMCandidates(fields, resolutions);
     let notice: string | undefined;
     if (candidates.length) {
@@ -98,16 +119,23 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
         const jobDescription = await readJobDescription(tabId, runId, frames, candidates);
         const ai = await resolveWithLLM(candidates, profile, jobDescription, providers).catch(() => ({
           resolutions: [],
+          stats: { calls: 0, ms: 0, retries: 0 },
           notice: 'AI drafting was unavailable. Review the remaining fields.',
         }));
         const drafted = new Map(ai.resolutions.map((resolution) => [resolution.fieldId, resolution]));
         resolutions = resolutions.map((resolution) => drafted.get(resolution.fieldId) ?? resolution);
         notice = ai.notice;
+        trace.llm = ai.stats;
+        if (notice) trace.errors.push(notice);
       } else if (!settings) {
         notice = 'Could not load AI provider settings. Review them in Options.';
       } else {
         notice = 'Enable an AI provider in Options to draft answers for remaining fields.';
       }
+    }
+    const existing = new Set(fields.filter(({ occupied }) => occupied).map(({ id }) => id));
+    for (const resolution of resolutions) {
+      if (!existing.has(resolution.fieldId)) trace.bySource[resolution.source] += 1;
     }
     if ((await chrome.tabs.get(tabId)).url !== tab.url) {
       await progress('error', { error: 'The tab changed during autofill. Click Fill on the current application.' });
@@ -134,6 +162,9 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
         return resolutions.map(({ fieldId }) => ({ fieldId, status: 'failed', reason: 'Frame changed during fill' }));
       }
     }))).flat();
+    trace.fillResults = results;
+    await writeTrace(trace).then(() => { traced = true; }, () => {});
+    await rememberSuccessfulMappings(baseline.hashes, fields, resolutions, results).catch(() => {});
 
     await progress('done', {
       done: results.filter((result) => result.status === 'ok').length,
@@ -145,5 +176,7 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
     });
   } catch {
     await progress('error', { error: 'AutoApplyAgent could not read your profile or fill this page.' });
+  } finally {
+    if (!traced) await writeTrace(trace).catch(() => {});
   }
 }

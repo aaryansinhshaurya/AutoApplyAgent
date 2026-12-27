@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { matchingIndex, normalizeLabel } from '../../lib/normalize';
 import { PROFILE_FIELDS, type ProfileKey } from '../../lib/profile-keys';
 import {
-  PROVIDER_LABELS, PROVIDER_ORDER, type Field, type Profile, type ProviderSettings, type Resolution,
+  PROVIDER_LABELS, PROVIDER_ORDER, type Field, type LLMStats, type Profile, type ProviderSettings, type Resolution,
 } from '../../lib/schema';
 import { geminiProvider } from '../providers/gemini';
 import { groqProvider } from '../providers/groq';
@@ -31,7 +31,7 @@ const FACT_ONLY = /\b(?:work authori[sz]ation|eligible to work|authori[sz]ed to 
 const ANSWER = z.union([z.string(), z.array(z.string()), z.null()]);
 
 type Fact = { aliases: string; label: string; value: string };
-type AIResult = { resolutions: Resolution[]; notice?: string };
+type AIResult = { resolutions: Resolution[]; stats: LLMStats; notice?: string };
 
 export function getLLMCandidates(fields: Field[], plan: Resolution[]): Field[] {
   const unresolved = new Set(plan.filter(({ source }) => source === 'unresolved').map(({ fieldId }) => fieldId));
@@ -79,9 +79,11 @@ function relevantFacts(field: Field, profile: Profile): Fact[] {
     .map(({ fact }) => fact);
 }
 
-function promptFor(fields: Field[], profile: Profile, jobDescription: string) {
+async function promptFor(fields: Field[], profile: Profile, jobDescription: string) {
   const chunks = [...chunkSource('resume', profile.resumeText), ...chunkSource('projects', profile.projectsText)];
-  const retrieve = createRetriever(chunks);
+  const questionsForRetrieval = fields.filter((field) => !FACT_ONLY.test(normalizeLabel(field.label)))
+    .map((field) => field.label.slice(0, MAX_LABEL_CHARACTERS));
+  const retrieve = await createRetriever(chunks, questionsForRetrieval, jobDescription);
   const sharedChunks = new Map<string, Chunk>();
   let sharedLength = 0;
 
@@ -90,7 +92,7 @@ function promptFor(fields: Field[], profile: Profile, jobDescription: string) {
     const facts = relevantFacts(field, profile);
     const factOnly = FACT_ONLY.test(normalizeLabel(field.label));
     const question = field.label.slice(0, MAX_LABEL_CHARACTERS);
-    const retrieved = factOnly ? [] : retrieve(question, jobDescription);
+    const retrieved = factOnly ? [] : retrieve(question);
     // General motivation and reflection questions may have little exact keyword overlap.
     const generalQuestion = /^(?:why|how|what|describe|tell us|explain)\b/i.test(question);
     const context = retrieved.length || factOnly || !generalQuestion ? retrieved : chunks.slice(0, 2);
@@ -150,15 +152,19 @@ function validatedAnswer(field: Field, answer: z.infer<typeof ANSWER>): Resoluti
   return values[0];
 }
 
-async function completeWithRetry<T>(provider: LLMProvider, prompt: string, schema: z.ZodType<T>): Promise<T> {
+async function completeWithRetry<T>(
+  provider: LLMProvider, prompt: string, schema: z.ZodType<T>, stats: LLMStats,
+): Promise<T> {
   let attemptPrompt = prompt;
   for (let attempt = 0; ; attempt += 1) {
     try {
+      stats.calls += 1;
       return await provider.complete(attemptPrompt, schema);
     } catch (error) {
       if (!(error instanceof ProviderError) || error.kind !== 'invalid-output' || attempt >= MAX_INVALID_OUTPUT_RETRIES) {
         throw error;
       }
+      stats.retries += 1;
       attemptPrompt = [
         prompt,
         'Correction: the previous response failed JSON validation.',
@@ -175,17 +181,19 @@ export async function resolveWithLLM(
   jobDescription: string,
   providers: LLMProvider[],
 ): Promise<AIResult> {
-  if (!fields.length || !providers.length) return { resolutions: [] };
+  const stats: LLMStats = { calls: 0, retries: 0, ms: 0 };
+  if (!fields.length || !providers.length) return { resolutions: [], stats };
   const answerSchema = z.strictObject({
     answers: z.strictObject(Object.fromEntries(fields.map(({ id }) => [id, ANSWER]))),
   });
-  const { prompt, missingFacts } = promptFor(fields, profile, jobDescription);
+  const { prompt, missingFacts } = await promptFor(fields, profile, jobDescription);
   const unavailable: string[] = [];
 
   for (const provider of providers) {
     const label = PROVIDER_LABELS[provider.id];
+    const started = performance.now();
     try {
-      const { answers } = await completeWithRetry(provider, prompt, answerSchema);
+      const { answers } = await completeWithRetry(provider, prompt, answerSchema, stats);
       const resolutions = fields.flatMap((field): Resolution[] => {
         // A model cannot infer an explicit eligibility or preference answer from the job listing.
         if (missingFacts.has(field.id)) return [];
@@ -194,7 +202,7 @@ export async function resolveWithLLM(
           { fieldId: field.id, value, source: 'llm', confidence: AI_CONFIDENCE },
         ];
       });
-      return { resolutions };
+      return { resolutions, stats };
     } catch (error) {
       if (error instanceof ProviderError && error.kind === 'unavailable') {
         unavailable.push(`${label} (${error.message})`);
@@ -202,11 +210,14 @@ export async function resolveWithLLM(
       }
       return {
         resolutions: [],
+        stats,
         notice: error instanceof ProviderError && error.kind === 'refused'
           ? `${label} declined the remaining questions.`
           : `${label} could not return valid answers. Review the remaining fields.`,
       };
+    } finally {
+      stats.ms += performance.now() - started;
     }
   }
-  return { resolutions: [], notice: `No AI provider responded successfully. ${unavailable.join(', ')}.` };
+  return { resolutions: [], stats, notice: `No AI provider responded successfully. ${unavailable.join(', ')}.` };
 }

@@ -1,6 +1,10 @@
 import { orchestrate } from '../background/orchestrator';
 import { loadProviderSettings, providerStatus, saveProviderSettings } from '../background/providers/types';
-import { FillMessage, FillReply, ProviderMessage, ProviderReply } from '../lib/messages';
+import { learnCorrection } from '../background/resolvers/cache';
+import { db } from '../lib/db';
+import {
+  CacheReply, FillMessage, FillReply, HistoryMessage, LearnMessage, ProviderMessage, ProviderReply, RunsReply,
+} from '../lib/messages';
 import { clearProgress, loadProgress } from '../lib/storage';
 
 export default defineBackground(() => {
@@ -12,7 +16,25 @@ export default defineBackground(() => {
 
   chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
+    const correction = LearnMessage.safeParse(raw);
+    if (correction.success && sender.tab?.id !== undefined) {
+      // Corrections can arrive while an earlier frame is still finishing the same run.
+      void navigator.locks.request(`autoapply:${sender.tab.id}`, () => learnCorrection(correction.data, sender))
+        .then(() => reply(true), () => reply(false));
+      return true;
+    }
     if (sender.url === chrome.runtime.getURL('options.html')) {
+      const history = HistoryMessage.safeParse(raw);
+      if (history.success) {
+        const request = history.data.type;
+        const operation = request === 'GET_RUNS'
+          ? db.traces.orderBy('ts').reverse().toArray().then((runs) => RunsReply.parse({ runs }))
+          : request === 'GET_CACHE'
+            ? db.mappingCache.orderBy('updatedAt').reverse().toArray().then((entries) => CacheReply.parse({ entries }))
+            : db.mappingCache.clear().then(() => CacheReply.parse({ entries: [] }));
+        void operation.then(reply, () => reply(undefined));
+        return true;
+      }
       const parsed = ProviderMessage.safeParse(raw);
       if (!parsed.success) return;
       const message = parsed.data;
