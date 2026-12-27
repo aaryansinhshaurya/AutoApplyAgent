@@ -1,5 +1,8 @@
 import { ProgressMessage, type Progress } from './messages';
-import { EMPTY_PROFILE, ProfileSchema, type Profile } from './schema';
+import {
+  DEFAULT_OUTREACH_SETTINGS, EMPTY_PROFILE, OutreachEditorSchema, OutreachSettingsSchema, ProfileSchema,
+  type OutreachEditor, type OutreachSettings, type Profile,
+} from './schema';
 
 const PROFILE_STORAGE_KEY = 'profile';
 const progressKey = (tabId: number) => `fill-progress:${tabId}`;
@@ -28,4 +31,30 @@ export async function loadProgress(tabId: number): Promise<Progress | undefined>
 
 export async function clearProgress(tabId: number): Promise<void> {
   await chrome.storage.session.remove(progressKey(tabId));
+}
+
+const OUTREACH_SETTINGS_KEY = 'outreachSettings';
+const outreachEditorKey = (tabId: number) => `outreach-editor:${tabId}`;
+
+export async function loadOutreachSettings(): Promise<OutreachSettings> {
+  const stored = (await chrome.storage.local.get(OUTREACH_SETTINGS_KEY))[OUTREACH_SETTINGS_KEY];
+  return stored === undefined ? DEFAULT_OUTREACH_SETTINGS : OutreachSettingsSchema.parse(stored);
+}
+
+export async function saveOutreachSettings(settings: OutreachSettings): Promise<void> {
+  await chrome.storage.local.set({ [OUTREACH_SETTINGS_KEY]: OutreachSettingsSchema.parse(settings) });
+}
+
+export async function loadOutreachEditor(tabId: number): Promise<OutreachEditor | undefined> {
+  const key = outreachEditorKey(tabId);
+  const parsed = OutreachEditorSchema.safeParse((await chrome.storage.session.get(key))[key]);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export async function saveOutreachEditor(tabId: number, editor: OutreachEditor): Promise<void> {
+  await chrome.storage.session.set({ [outreachEditorKey(tabId)]: OutreachEditorSchema.parse(editor) });
+}
+
+export async function clearOutreachEditor(tabId: number): Promise<void> {
+  await chrome.storage.session.remove(outreachEditorKey(tabId));
 }

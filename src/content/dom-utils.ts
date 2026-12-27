@@ -104,7 +104,8 @@ export function customOptions(control: HTMLElement): HTMLElement[] {
   const lists = [...resolveIds(control, 'aria-controls'), ...resolveIds(control, 'aria-owns')];
   if (!lists.length && control.getAttribute('aria-expanded') === 'true') {
     const visibleLists = elementsInOpenRoots(control.ownerDocument, '[role="listbox"]').filter(visible);
-    if (visibleLists.length === 1) lists.push(visibleLists[0]);
+    const [list] = visibleLists;
+    if (visibleLists.length === 1 && list) lists.push(list);
   }
 
   const options = new Set<HTMLElement>();

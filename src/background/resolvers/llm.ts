@@ -1,18 +1,14 @@
 import { z } from 'zod';
 import { matchingIndex, normalizeLabel } from '../../lib/normalize';
-import { PROFILE_FIELDS, type ProfileKey } from '../../lib/profile-keys';
+import { PROFILE_FIELDS } from '../../lib/profile-keys';
 import {
-  PROVIDER_LABELS, PROVIDER_ORDER, type Field, type LLMStats, type Profile, type ProviderSettings, type Resolution,
+  type Field, type LLMStats, type Profile, type Resolution,
 } from '../../lib/schema';
-import { geminiProvider } from '../providers/gemini';
-import { groqProvider } from '../providers/groq';
-import { ollamaProvider } from '../providers/ollama';
-import { openRouterProvider } from '../providers/openrouter';
-import { nvidiaProvider } from '../providers/nvidia';
-import { cloudflareProvider } from '../providers/cloudflare';
-import { ProviderError, type LLMProvider } from '../providers/types';
+import { completeWithProviders } from '../providers/complete';
+import type { LLMProvider } from '../providers/types';
 import { chunkSource, type Chunk } from '../rag/chunk';
 import { createRetriever } from '../rag/retrieve';
+import { isLocalProfileField, isManualProfileField } from './rules';
 
 // Cap shared applicant evidence and individual prompt fields to keep a page in one batch.
 const MAX_EVIDENCE_CHARACTERS = 7500;
@@ -20,10 +16,8 @@ const MAX_LABEL_CHARACTERS = 450;
 const MAX_PROMPT_OPTIONS = 100;
 const MAX_FACTS_PER_FIELD = 3;
 const MAX_DRAFT_CHARACTERS = 1400;
-const MAX_INVALID_OUTPUT_RETRIES = 1;
 const AI_CONFIDENCE = 0.9;
 
-const CONTACT_KEYS = new Set(['fullName', 'firstName', 'middleName', 'lastName', 'preferredName', 'email', 'phone', 'addressLine1', 'addressLine2', 'postalCode']);
 const GENERIC_FACT_TERMS = new Set(['answer', 'application', 'current', 'detail', 'details', 'experience', 'have', 'please', 'provide', 'tell', 'what', 'which', 'would', 'years', 'your']);
 const MANUAL_FIELDS = /\b(?:password|passcode|captcha|otp|social security|tax identification|bank account|credit card|digital signature|electronic signature|certify|attest|consent|agree to|acknowledge)\b/i;
 const FACT_ONLY = /\b(?:work authori[sz]ation|eligible to work|authori[sz]ed to work|sponsor(?:ship|ed)?|visa|citizenship|notice period|salary|compensation|availability|date of birth|gender|ethnicity|veteran|disabilit\w*|criminal|relocat\w*)\b/i;
@@ -37,32 +31,15 @@ export function getLLMCandidates(fields: Field[], plan: Resolution[]): Field[] {
   const unresolved = new Set(plan.filter(({ source }) => source === 'unresolved').map(({ fieldId }) => fieldId));
   return fields.filter((field) => unresolved.has(field.id) && !field.occupied && field.type !== 'file' &&
     field.label.trim() && !MANUAL_FIELDS.test(normalizeLabel(field.label)) &&
+    !isLocalProfileField(field) && !isManualProfileField(field) &&
     !/\b(?:username|current-password|new-password|one-time-code)\b/i.test(field.autocomplete ?? ''));
-}
-
-export function configuredProviders(settings: ProviderSettings): LLMProvider[] {
-  const cloudFactories = {
-    gemini: geminiProvider,
-    groq: groqProvider,
-    openrouter: openRouterProvider,
-    nvidia: nvidiaProvider,
-  };
-  return PROVIDER_ORDER.flatMap((id): LLMProvider[] => {
-    if (id === 'ollama') return settings.ollama.enabled ? [ollamaProvider(settings.ollama.model)] : [];
-    if (id === 'cloudflare') {
-      const { enabled, accountId, model, apiKey } = settings.cloudflare;
-      return enabled && accountId && apiKey ? [cloudflareProvider(accountId, model, apiKey)] : [];
-    }
-    const { enabled, model, apiKey } = settings[id];
-    return enabled && apiKey ? [cloudFactories[id](model, apiKey)] : [];
-  });
 }
 
 function relevantFacts(field: Field, profile: Profile): Fact[] {
   const facts: Fact[] = [
-    ...PROFILE_FIELDS.flatMap(({ key, label, aliases }) => {
-      const value = profile.details[key as ProfileKey];
-      return value && !CONTACT_KEYS.has(key) ? [{ label, value, aliases: [label, ...aliases].join(' ') }] : [];
+    ...PROFILE_FIELDS.flatMap(({ key, label, aliases, localOnly, manualOnly }) => {
+      const value = profile.details[key];
+      return value && !localOnly && !manualOnly ? [{ label, value, aliases: [label, ...aliases].join(' ') }] : [];
     }),
     ...profile.answers.filter(({ label }) => !MANUAL_FIELDS.test(normalizeLabel(label)))
       .map(({ label, answer }) => ({ label, aliases: label, value: answer })),
@@ -137,42 +114,21 @@ async function promptFor(fields: Field[], profile: Profile, jobDescription: stri
 function validatedAnswer(field: Field, answer: z.infer<typeof ANSWER>): Resolution['value'] {
   if (answer === null) return null;
   const values = (Array.isArray(answer) ? answer : [answer]).map((value) => value.trim());
-  if (!values.length || values.some((value) => !value) || (!field.multiple && values.length !== 1)) return null;
+  const [firstValue] = values;
+  if (!firstValue || values.some((value) => !value) || (!field.multiple && values.length !== 1)) return null;
   if ((field.type === 'text' || field.type === 'textarea') &&
-      values[0].length > Math.min(field.maxLength ?? MAX_DRAFT_CHARACTERS, MAX_DRAFT_CHARACTERS)) return null;
+      firstValue.length > Math.min(field.maxLength ?? MAX_DRAFT_CHARACTERS, MAX_DRAFT_CHARACTERS)) return null;
 
-  if (field.options?.length) {
-    const choices = values.map((value) => matchingIndex(field.options ?? [], value));
-    if (choices.some((index) => index < 0) || new Set(choices).size !== choices.length) return null;
-    const selected = choices.map((index) => field.options![index]);
-    return field.multiple ? selected : selected[0];
+  const options = field.options;
+  if (options?.length) {
+    const selected = values.map((value) => options[matchingIndex(options, value)]);
+    const valid = selected.filter((option) => option !== undefined);
+    if (valid.length !== values.length || new Set(valid).size !== valid.length) return null;
+    return field.multiple ? valid : valid[0] ?? null;
   }
   if (field.type === 'select' || field.type === 'radio') return null;
-  if (field.type === 'checkbox' && !/^(yes|no)$/i.test(values[0])) return null;
-  return values[0];
-}
-
-async function completeWithRetry<T>(
-  provider: LLMProvider, prompt: string, schema: z.ZodType<T>, stats: LLMStats,
-): Promise<T> {
-  let attemptPrompt = prompt;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      stats.calls += 1;
-      return await provider.complete(attemptPrompt, schema);
-    } catch (error) {
-      if (!(error instanceof ProviderError) || error.kind !== 'invalid-output' || attempt >= MAX_INVALID_OUTPUT_RETRIES) {
-        throw error;
-      }
-      stats.retries += 1;
-      attemptPrompt = [
-        prompt,
-        'Correction: the previous response failed JSON validation.',
-        error.message,
-        'Return only the corrected JSON object with every required field id.',
-      ].join('\n');
-    }
-  }
+  if (field.type === 'checkbox' && !/^(yes|no)$/i.test(firstValue)) return null;
+  return firstValue;
 }
 
 export async function resolveWithLLM(
@@ -181,43 +137,18 @@ export async function resolveWithLLM(
   jobDescription: string,
   providers: LLMProvider[],
 ): Promise<AIResult> {
-  const stats: LLMStats = { calls: 0, retries: 0, ms: 0 };
-  if (!fields.length || !providers.length) return { resolutions: [], stats };
+  if (!fields.length || !providers.length) return { resolutions: [], stats: { calls: 0, retries: 0, ms: 0 } };
   const answerSchema = z.strictObject({
     answers: z.strictObject(Object.fromEntries(fields.map(({ id }) => [id, ANSWER]))),
   });
   const { prompt, missingFacts } = await promptFor(fields, profile, jobDescription);
-  const unavailable: string[] = [];
-
-  for (const provider of providers) {
-    const label = PROVIDER_LABELS[provider.id];
-    const started = performance.now();
-    try {
-      const { answers } = await completeWithRetry(provider, prompt, answerSchema, stats);
-      const resolutions = fields.flatMap((field): Resolution[] => {
-        // A model cannot infer an explicit eligibility or preference answer from the job listing.
-        if (missingFacts.has(field.id)) return [];
-        const value = validatedAnswer(field, answers[field.id]);
-        return value === null ? [] : [
-          { fieldId: field.id, value, source: 'llm', confidence: AI_CONFIDENCE },
-        ];
-      });
-      return { resolutions, stats };
-    } catch (error) {
-      if (error instanceof ProviderError && error.kind === 'unavailable') {
-        unavailable.push(`${label} (${error.message})`);
-        continue;
-      }
-      return {
-        resolutions: [],
-        stats,
-        notice: error instanceof ProviderError && error.kind === 'refused'
-          ? `${label} declined the remaining questions.`
-          : `${label} could not return valid answers. Review the remaining fields.`,
-      };
-    } finally {
-      stats.ms += performance.now() - started;
-    }
-  }
-  return { resolutions: [], stats, notice: `No AI provider responded successfully. ${unavailable.join(', ')}.` };
+  const result = await completeWithProviders(providers, prompt, answerSchema);
+  if (!result.ok) return { resolutions: [], stats: result.stats, notice: result.message };
+  const resolutions = fields.flatMap((field): Resolution[] => {
+    // A model cannot infer an explicit eligibility or preference answer from the job listing.
+    if (missingFacts.has(field.id)) return [];
+    const value = validatedAnswer(field, result.value.answers[field.id] ?? null);
+    return value === null ? [] : [{ fieldId: field.id, value, source: 'llm', confidence: AI_CONFIDENCE }];
+  });
+  return { resolutions, stats: result.stats };
 }

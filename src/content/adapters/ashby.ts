@@ -3,7 +3,7 @@ import { genericAdapter } from './generic';
 import type { Adapter } from './types';
 
 const systemFields = new Map([
-  ['_systemfield_name', 'Full name'],
+  ['_systemfield_name', 'Name'],
   ['_systemfield_email', 'Email'],
   ['_systemfield_phone', 'Phone number'],
   ['_systemfield_resume', 'Resume'],

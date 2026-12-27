@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FillMessage, FillReply, ProgressMessage, type Progress } from '../../lib/messages';
 import { loadProgress } from '../../lib/storage';
+import OutreachPanel from './Outreach';
 
 const STAGE_LABELS = {
   extract: 'Reading visible fields…',
@@ -11,6 +12,8 @@ const STAGE_LABELS = {
 
 export default function App() {
   const [tabId, setTabId] = useState<number>();
+  const [tabUrl, setTabUrl] = useState('');
+  const [mode, setMode] = useState<'autofill' | 'outreach'>('autofill');
   const [progress, setProgress] = useState<Progress>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -22,6 +25,7 @@ export default function App() {
         return;
       }
       setTabId(tab.id);
+      setTabUrl(tab.url);
     }, () => setError('Chrome could not read the current tab.'));
   }, []);
 
@@ -68,7 +72,7 @@ export default function App() {
   );
 
   return (
-    <main className="w-88 px-5 py-5">
+    <main className={`${mode === 'outreach' ? 'w-md' : 'w-88'} px-5 py-5`}>
       <header className="flex items-center justify-between gap-3">
         <h1 className="text-lg font-semibold tracking-tight">AutoApplyAgent</h1>
         <button
@@ -80,6 +84,12 @@ export default function App() {
         </button>
       </header>
 
+      <nav className="mt-4 flex gap-2" aria-label="Extension mode">
+        <button type="button" aria-pressed={mode === 'autofill'} className={mode === 'autofill' ? 'primary-button' : 'secondary-button'} onClick={() => setMode('autofill')}>Autofill</button>
+        <button type="button" aria-pressed={mode === 'outreach'} className={mode === 'outreach' ? 'primary-button' : 'secondary-button'} onClick={() => setMode('outreach')}>Outreach</button>
+      </nav>
+
+      {mode === 'outreach' ? <OutreachPanel tabId={tabId} tabUrl={tabUrl} /> : <>
       <div className="card mt-4 p-4">
         <h2 className="text-sm font-semibold">Current application</h2>
         <p className="mt-1 text-sm leading-5 text-slate-600">
@@ -124,6 +134,7 @@ export default function App() {
           </>
         )}
       </section>
+      </>}
     </main>
   );
 }

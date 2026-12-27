@@ -1,17 +1,23 @@
-import { matchingIndex, normalizeLabel } from '../../lib/normalize';
+import { compactText, matchingDialingCode, matchingIndex, normalizeLabel } from '../../lib/normalize';
 import { PROFILE_FIELDS, type ProfileKey } from '../../lib/profile-keys';
 import type { Field, Profile, Resolution } from '../../lib/schema';
 
 const RULE_CONFIDENCE = 1;
 const RESUME_LABEL = /^(?:(?:upload|attach) (?:your )?)?(?:resume|cv|curriculum vitae)(?: (?:cv|resume|file|upload|attachment))*$/;
+const REVIEW_LABEL = /\b(?:electronic signature|digital signature|e signature|sign here|i agree|i certify|i attest|i acknowledge|consent to a background check|privacy policy consent)\b/;
+const DEFINITION_BY_KEY = new Map(PROFILE_FIELDS.map((definition) => [definition.key, definition]));
 
-const profilesByLabel = new Map(
-  PROFILE_FIELDS.flatMap(({ key, label, aliases }) =>
-    [label, ...aliases].map((alias) => [normalizeLabel(alias), key as ProfileKey] as const)),
-);
+const profilesByLabel = new Map<string, ProfileKey | undefined>();
+for (const { key, label, aliases } of PROFILE_FIELDS) {
+  for (const alias of [label, ...aliases]) {
+    const normalized = normalizeLabel(alias);
+    if (!profilesByLabel.has(normalized)) profilesByLabel.set(normalized, key);
+    else if (profilesByLabel.get(normalized) !== key) profilesByLabel.set(normalized, undefined);
+  }
+}
 const profilesByAutocomplete = new Map(
   PROFILE_FIELDS.flatMap(({ key, autocomplete }) =>
-    (autocomplete ?? []).map((token) => [token, key as ProfileKey] as const)),
+    (autocomplete ?? []).map((token) => [token, key] as const)),
 );
 
 function keyFor(field: Field, label: string): ProfileKey | undefined {
@@ -19,6 +25,13 @@ function keyFor(field: Field, label: string): ProfileKey | undefined {
   if (tokens.some((token) => ['username', 'current-password', 'new-password', 'one-time-code'].includes(token))) {
     return;
   }
+
+  if (label === 'country code') {
+    if (tokens.includes('tel-country-code')) return 'phoneCountryCode';
+    if (tokens.includes('country') || /\baddress\b/i.test(field.section ?? '')) return 'countryCode';
+  }
+  if (label === 'country' && tokens.includes('country')) return 'countryCode';
+  if (label === 'address' && tokens.includes('street-address')) return 'addressLine1';
 
   // Specific visible labels such as LinkedIn take precedence over generic autocomplete=url.
   const labelKey = profilesByLabel.get(label);
@@ -29,13 +42,59 @@ function keyFor(field: Field, label: string): ProfileKey | undefined {
   }
 }
 
+export function isManualProfileField(field: Field): boolean {
+  const label = normalizeLabel(field.label);
+  if (REVIEW_LABEL.test(label)) return true;
+  const key = keyFor(field, label);
+  return key !== undefined && DEFINITION_BY_KEY.get(key)?.manualOnly === true;
+}
+
+export function isLocalProfileField(field: Field): boolean {
+  const key = keyFor(field, normalizeLabel(field.label));
+  return key !== undefined && DEFINITION_BY_KEY.get(key)?.localOnly === true;
+}
+
 export function profileValue(profile: Profile, key: ProfileKey): string {
-  const saved = profile.details[key];
+  const details = profile.details;
+  const saved = details[key];
   if (saved) return saved;
-  if (key === 'fullName' && profile.details.firstName && profile.details.lastName) {
-    return [profile.details.firstName, profile.details.middleName, profile.details.lastName].filter(Boolean).join(' ');
+  switch (key) {
+    case 'name':
+    case 'fullName': {
+      const combinedName = details.firstName && details.lastName
+        ? [details.firstName, details.middleName, details.lastName].filter(Boolean).join(' ') : '';
+      return key === 'name' ? details.fullName || combinedName : combinedName || details.name || '';
+    }
+    case 'middleInitial':
+      return Array.from(details.middleName ?? '')[0] ?? '';
+    case 'phone':
+      return details.mobilePhone ?? '';
+    case 'mobilePhone':
+      return details.phone ?? '';
+    case 'mobileCountryCode':
+      return details.phoneCountryCode ?? '';
+    case 'graduationYear':
+      return details.passoutYear ?? (details.graduationMonthYear || details.graduationDate || '').slice(0, 4);
+    case 'passoutYear':
+      return profileValue(profile, 'graduationYear');
+    case 'graduationMonthYear':
+      return details.graduationDate?.slice(0, 7) ?? '';
+    case 'birthYear':
+      return details.dateOfBirth?.slice(0, 4) ?? '';
+    case 'birthMonth':
+      return details.dateOfBirth?.match(/^\d{4}-([01]\d)-\d{2}$/)?.[1]?.replace(/^0/, '') ?? '';
+    case 'birthDay':
+      return details.dateOfBirth?.match(/^\d{4}-\d{2}-([0-3]\d)$/)?.[1]?.replace(/^0/, '') ?? '';
+    case 'fullAddress':
+      return details.addressLine1
+        ? [details.addressLine1, details.addressLine2, details.addressLine3, details.city, details.region, details.postalCode, details.country || details.countryCode]
+          .filter(Boolean).join('\n')
+        : '';
+    case 'currentLocation':
+      return [details.city, details.region, details.country].filter(Boolean).join(', ');
+    default:
+      return '';
   }
-  return '';
 }
 
 function compatible(field: Field, answer: string): boolean {
@@ -57,14 +116,35 @@ export function resolveProfileKey(
   confidence = RULE_CONFIDENCE,
 ): Resolution | undefined {
   if (field.occupied || field.type === 'file' ||
+      DEFINITION_BY_KEY.get(key)?.manualOnly || isManualProfileField(field) ||
       /\b(?:username|current-password|new-password|one-time-code)\b/i.test(field.autocomplete ?? '')) return;
-  const value = profileValue(profile, key);
+  let value = profileValue(profile, key);
+  if (key === 'countryCode' || key === 'country') {
+    const alternate = profileValue(profile, key === 'countryCode' ? 'country' : 'countryCode');
+    if (field.options?.length && (!value || !compatible(field, value))) value = alternate;
+  }
+  if (key === 'addressLine1') {
+    if (field.autocomplete?.split(/\s+/).includes('street-address')) {
+      value = [value, profile.details.addressLine2, profile.details.addressLine3].filter(Boolean).join('\n');
+    } else if (!value && normalizeLabel(field.label) === 'address') {
+      value = profileValue(profile, 'fullAddress');
+    }
+  }
+  if (key === 'phoneCountryCode' || key === 'mobileCountryCode') {
+    if (field.options?.length) {
+      const index = matchingDialingCode(field.options, field.optionValues ?? [], value, profile.details.country, profile.details.countryCode);
+      value = field.options[index] ?? value;
+    } else if (field.inputType === 'number') {
+      value = value.replace(/^\+/, '');
+    }
+  }
+  if (field.type === 'text') value = compactText(value.replace(/\r?\n/g, key === 'fullAddress' || key === 'addressLine1' || key === 'permanentAddress' ? ', ' : ' '));
   if (!value || !compatible(field, value)) return;
   return { fieldId: field.id, value, source, confidence, profileKey: key };
 }
 
 export function resolveWithRules(field: Field, profile: Profile): Resolution | undefined {
-  if (field.occupied) return;
+  if (field.occupied || isManualProfileField(field)) return;
   const label = normalizeLabel(field.label);
   if (field.type === 'file') {
     if (!profile.resumeFile || !RESUME_LABEL.test(label)) return;

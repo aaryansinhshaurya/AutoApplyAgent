@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import {
   CacheEntrySchema, EmbeddingVectorSchema, FieldSchema, FillResultSchema, ProviderStatusSchema,
-  ProviderUpdateSchema, ResolutionSchema, ResumeFileSchema, TraceSchema,
+  ProviderUpdateSchema, ResolutionSchema, ResumeFileSchema, TraceSchema, DraftSchema, LinkedInModeSchema,
+  MAX_OUTREACH_FILES, OutreachEditorSchema, RecipientSchema,
 } from './schema';
 
 export const ExtractMessage = z.object({
@@ -74,3 +75,35 @@ export const ProgressMessage = z.object({
   error: z.string().optional(),
 });
 export type Progress = z.infer<typeof ProgressMessage>;
+
+const OutreachTabId = z.number().int().nonnegative();
+
+export const OutreachRequest = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('OUTREACH_READ'), tabId: OutreachTabId }),
+  z.object({ type: z.literal('OUTREACH_GENERATE'), tabId: OutreachTabId, editor: OutreachEditorSchema }),
+  z.object({ type: z.literal('OUTREACH_INSERT'), tabId: OutreachTabId, editor: OutreachEditorSchema }),
+]);
+
+export const OutreachContextSchema = z.object({
+  recipient: RecipientSchema.optional(),
+  from: z.string().max(254).optional(),
+});
+
+export const OutreachReply = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('error'), message: z.string() }),
+  z.object({ kind: z.literal('context'), context: OutreachContextSchema }),
+  z.object({ kind: z.literal('draft'), editor: OutreachEditorSchema }),
+  z.object({ kind: z.literal('inserted'), message: z.string(), from: z.string().optional() }),
+]);
+export type OutreachResult = z.infer<typeof OutreachReply>;
+
+export const PageOutreachRequest = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('READ_OUTREACH_PAGE') }),
+  z.object({
+    type: z.literal('INSERT_OUTREACH_DRAFT'),
+    draft: DraftSchema,
+    recipient: RecipientSchema,
+    linkedInMode: LinkedInModeSchema,
+    files: z.array(ResumeFileSchema).max(MAX_OUTREACH_FILES + 1),
+  }),
+]);

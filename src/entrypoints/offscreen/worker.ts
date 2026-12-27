@@ -49,6 +49,7 @@ self.addEventListener('message', (event: MessageEvent<{ id: string; texts: strin
           if (!extracted.ok || extracted.vectors.length !== batch.length) throw new Error('Incomplete embeddings');
           batch.forEach((text, offset) => {
             const vector = extracted.vectors[offset];
+            if (!vector) throw new Error('Missing embedding');
             vectors.set(text, vector);
             cached.set(text, vector);
           });

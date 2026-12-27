@@ -5,7 +5,8 @@ import { writeTrace } from '../lib/db';
 import type { Field, FillResult, Resolution, Trace } from '../lib/schema';
 import { loadProfile, publishProgress } from '../lib/storage';
 import { resolveFields } from './resolvers';
-import { configuredProviders, getLLMCandidates, resolveWithLLM } from './resolvers/llm';
+import { getLLMCandidates, resolveWithLLM } from './resolvers/llm';
+import { configuredProviders } from './providers/complete';
 import { loadProviderSettings } from './providers/types';
 import { rememberSuccessfulMappings, traceUrl } from './resolvers/cache';
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { normalizeLabel } from '../../../lib/normalize';
+import { readFileAsBase64 } from '../../../lib/files';
 import { PROFILE_GROUPS, type ProfileKey } from '../../../lib/profile-keys';
 import { EMPTY_PROFILE, MAX_RESUME_BYTES, type Profile } from '../../../lib/schema';
 import { loadProfile, saveProfile } from '../../../lib/storage';
@@ -12,20 +13,13 @@ const RESUME_TYPES: Record<string, string> = {
   txt: 'text/plain',
 };
 
-type AnswerRow = Profile['answers'][number] & { id: string };
+const FIELD_EXAMPLES: Partial<Record<ProfileKey, string>> = {
+  phoneCountryCode: '+91',
+  mobileCountryCode: '+91',
+  countryCode: 'IN',
+};
 
-function readResume(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const encoded = typeof reader.result === 'string' ? reader.result.split(',')[1] : '';
-      if (encoded) resolve(encoded);
-      else reject(new Error('Unable to read resume'));
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
+type AnswerRow = Profile['answers'][number] & { id: string };
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile>(EMPTY_PROFILE);
@@ -68,7 +62,7 @@ export default function ProfilePage() {
     }
     setReadingFile(true);
     try {
-      const base64 = await readResume(file);
+      const base64 = await readFileAsBase64(file);
       setProfile((current) => ({
         ...current,
         resumeFile: { name: file.name, type: mimeType, base64 },
@@ -114,25 +108,44 @@ export default function ProfilePage() {
         <p className="mt-2 text-sm text-slate-600">AutoApplyAgent uses these details when you click Fill.</p>
       </header>
 
-      <form onSubmit={(event) => void submit(event)}>
+      <form
+        onSubmit={(event) => void submit(event)}
+        onInvalid={(event) => {
+          if (!(event.target instanceof HTMLElement)) return;
+          const section = event.target.closest('details');
+          if (section) section.open = true;
+        }}
+      >
+        <div className="sticky top-0 z-10 mb-4 flex flex-wrap items-center gap-4 border-b border-stone-200 bg-stone-50 py-3">
+          <button type="submit" className="primary-button" disabled={!ready || saving || readingFile}>
+            {saving ? 'Saving…' : 'Save profile'}
+          </button>
+          <p aria-live="polite" className={`text-sm ${error ? 'text-red-800' : 'text-teal-800'}`}>
+            {error || status || (readingFile ? 'Reading resume…' : '')}
+          </p>
+        </div>
         <fieldset disabled={!ready || saving} className="space-y-4">
           {PROFILE_GROUPS.map((group) => (
-            <section key={group.title} className="card p-5">
-              <h2 className="text-base font-semibold">{group.title}</h2>
+            <details key={group.title} className="card p-5" open={group.title === 'Name' || group.title === 'Contact'}>
+              <summary className="cursor-pointer text-base font-semibold">{group.title}</summary>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 {group.fields.map((field) => (
-                  <label className="field-label" key={field.key}>
+                  <label className={`field-label ${'multiline' in field ? 'sm:col-span-2' : ''}`} key={field.key}>
                     {field.label}
-                    <input
-                      type={'inputType' in field ? field.inputType : 'text'}
-                      className="field-input"
-                      value={profile.details[field.key] ?? ''}
-                      onChange={(event) => updateDetail(field.key, event.target.value)}
-                    />
+                    {'manualOnly' in field && (
+                      <span className="ml-2 text-xs font-normal text-slate-600">Review on the application</span>
+                    )}
+                    {'multiline' in field
+                      ? <textarea rows={3} className="field-input" value={profile.details[field.key] ?? ''}
+                          onChange={(event) => updateDetail(field.key, event.target.value)} />
+                      : <input type={'inputType' in field ? field.inputType : 'text'}
+                          className="field-input" placeholder={FIELD_EXAMPLES[field.key]}
+                          value={profile.details[field.key] ?? ''}
+                          onChange={(event) => updateDetail(field.key, event.target.value)} />}
                   </label>
                 ))}
               </div>
-            </section>
+            </details>
           ))}
 
           <section className="card p-5">
@@ -231,14 +244,6 @@ export default function ProfilePage() {
           </section>
         </fieldset>
 
-        <div className="mt-5 flex flex-wrap items-center gap-4">
-          <button type="submit" className="primary-button" disabled={!ready || saving || readingFile}>
-            {saving ? 'Saving…' : 'Save profile'}
-          </button>
-          <p aria-live="polite" className={`text-sm ${error ? 'text-red-800' : 'text-teal-800'}`}>
-            {error || status || (readingFile ? 'Reading resume…' : '')}
-          </p>
-        </div>
       </form>
     </main>
   );

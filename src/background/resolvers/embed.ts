@@ -1,8 +1,8 @@
 import { EmbedMessage, EmbedReply, MAX_EMBED_BATCH } from '../../lib/messages';
 import { normalizeLabel } from '../../lib/normalize';
-import { PROFILE_FIELDS, type ProfileKey } from '../../lib/profile-keys';
+import { PROFILE_FIELDS } from '../../lib/profile-keys';
 import { MIN_FILL_CONFIDENCE, type Field, type Profile, type Resolution } from '../../lib/schema';
-import { profileValue, resolveProfileKey } from './rules';
+import { isManualProfileField, profileValue, resolveProfileKey } from './rules';
 
 const OFFSCREEN_PAGE = 'offscreen.html';
 // A slow first download can warm in the background while this run proceeds to the LLM.
@@ -29,7 +29,7 @@ async function ensureOffscreenDocument(): Promise<void> {
 }
 
 export function cosineForNormalized(left: number[], right: number[]): number {
-  return left.reduce((sum, component, index) => sum + component * right[index], 0);
+  return left.reduce((sum, component, index) => sum + component * (right[index] ?? 0), 0);
 }
 
 export async function embedTexts(texts: string[]): Promise<Map<string, number[]>> {
@@ -54,7 +54,10 @@ export async function embedTexts(texts: string[]): Promise<Map<string, number[]>
           const response = EmbedReply.safeParse(await chrome.runtime.sendMessage(message));
           if (expired || !response.success || !response.data.ok || response.data.vectors.length !== batch.length) break;
           const result = response.data.vectors;
-          batch.forEach((text, offset) => vectors.set(text, result[offset]));
+          batch.forEach((text, offset) => {
+            const vector = result[offset];
+            if (vector) vectors.set(text, vector);
+          });
         }
       })(),
     ]);
@@ -71,10 +74,10 @@ export async function resolveWithEmbeddings(fields: Field[], profile: Profile): 
     (field.type === 'text' || field.type === 'select' || field.type === 'custom-select') &&
     field.label.length > 0 && field.label.length <= MAX_EMBEDDED_LABEL_LENGTH &&
     !field.label.includes('?') && !/^(?:why|what|how|tell|describe|explain)\b/i.test(field.label) &&
-    !MANUAL_OR_LONG_FORM.test(normalizeLabel(field.label)));
+    !MANUAL_OR_LONG_FORM.test(normalizeLabel(field.label)) && !isManualProfileField(field));
   const keys = PROFILE_FIELDS.flatMap((definition) => {
-    const key = definition.key as ProfileKey;
-    if (!profileValue(profile, key)) return [];
+    const { key } = definition;
+    if (definition.manualOnly || definition.exactOnly || !profileValue(profile, key)) return [];
     const terms = [definition.label, ...definition.aliases].slice(0, MAX_ALIASES_PER_KEY).map(normalizeLabel);
     return [{ key, terms }];
   });

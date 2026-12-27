@@ -4,11 +4,13 @@ import ProfilePage from './pages/Profile';
 import ProviderPage from './pages/Provider';
 import RunsPage from './pages/Runs';
 import CachePage from './pages/Cache';
+import OutreachPage from './pages/Outreach';
 import '../../ui.css';
 
 const pages = {
   profile: 'Profile',
   provider: 'AI providers',
+  outreach: 'Outreach',
   runs: 'Runs',
   cache: 'Cache',
 };
@@ -30,6 +32,7 @@ function Options() {
       </nav>
       <div hidden={page !== 'profile'}><ProfilePage /></div>
       <div hidden={page !== 'provider'}><ProviderPage /></div>
+      <div hidden={page !== 'outreach'}><OutreachPage /></div>
       {page === 'runs' && <RunsPage />}
       {page === 'cache' && <CachePage />}
     </>

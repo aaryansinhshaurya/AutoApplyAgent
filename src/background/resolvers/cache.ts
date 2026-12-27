@@ -4,7 +4,7 @@ import { hashField, matchingIndex, normalizeLabel } from '../../lib/normalize';
 import { PROFILE_FIELDS, type ProfileKey } from '../../lib/profile-keys';
 import type { CacheEntry, Field, FillResult, Profile, Resolution } from '../../lib/schema';
 import { loadProfile } from '../../lib/storage';
-import { profileValue, resolveProfileKey } from './rules';
+import { profileValue, resolveProfileKey, resolveWithRules } from './rules';
 import type { z } from 'zod';
 
 export function traceUrl(url: string): string {
@@ -14,14 +14,15 @@ export function traceUrl(url: string): string {
 
 export async function lookupMappings(fields: Field[], profile: Profile) {
   const labeled = fields.filter((field) => !field.occupied && field.type !== 'file' && normalizeLabel(field.label));
-  const keys = await Promise.all(labeled.map(hashField));
-  const hashes = new Map(labeled.map((field, index) => [field.id, keys[index]]));
-  const entries = await db.mappingCache.bulkGet(keys);
+  const hashes = new Map(await Promise.all(labeled.map(async (field) => [field.id, await hashField(field)] as const)));
+  const entries = await db.mappingCache.bulkGet([...hashes.values()]);
   const overrides = new Set(profile.answers.map(({ label }) => normalizeLabel(label)));
   const resolved = new Map<string, Resolution>();
   labeled.forEach((field, index) => {
     const entry = entries[index];
     if (!entry || overrides.has(normalizeLabel(field.label))) return;
+    const exact = entry.learned ? undefined : resolveWithRules(field, profile)?.profileKey;
+    if (exact && exact !== entry.profileKey) return;
     const match = resolveProfileKey(field, profile, entry.profileKey, 'cache');
     if (match) resolved.set(field.id, match);
   });
@@ -48,9 +49,17 @@ export async function rememberSuccessfulMappings(
     const now = Date.now();
     for (const { fieldId, hash, profileKey, source } of mappings) {
       const previous = await db.mappingCache.get(hash);
-      if (previous && previous.profileKey !== profileKey) continue;
+      if (previous && previous.profileKey !== profileKey && (previous.learned || source !== 'rules')) continue;
       if (!previous && source === 'cache') continue;
-      await db.mappingCache.put({ hash, label: labels.get(fieldId) ?? '', profileKey, hits: (previous?.hits ?? 0) + 1, updatedAt: now });
+      const unchanged = previous?.profileKey === profileKey;
+      await db.mappingCache.put({
+        hash,
+        label: labels.get(fieldId) ?? '',
+        profileKey,
+        hits: (unchanged ? previous.hits : 0) + 1,
+        updatedAt: now,
+        learned: unchanged ? previous.learned : undefined,
+      });
     }
   });
 }
@@ -70,16 +79,19 @@ export async function learnCorrection(
   const entered = message.value.trim();
   const choices = field.options ?? [];
   const optionIndex = matchingIndex(choices, entered);
-  const actual = optionIndex < 0 ? [entered] : [choices[optionIndex], field.optionValues?.[optionIndex] ?? ''];
-  const matches = PROFILE_FIELDS.flatMap(({ key }) => {
-    const profileKey = key as ProfileKey;
-    const saved = profileValue(profile, profileKey);
+  const optionLabel = choices[optionIndex];
+  const actual = optionLabel === undefined ? [entered] : [optionLabel, field.optionValues?.[optionIndex] ?? ''];
+  const findMatches = (value: (key: ProfileKey) => string | undefined) => PROFILE_FIELDS.flatMap(({ key }) => {
+    const saved = value(key);
     if (!saved || !actual.some((value) => value.toLowerCase() === saved.toLowerCase())) return [];
-    return resolveProfileKey(field, profile, profileKey, 'cache') ? [profileKey] : [];
+    return resolveProfileKey(field, profile, key, 'cache') ? [key] : [];
   });
-  if (matches.length !== 1) return;
+  const directMatches = findMatches((key) => profile.details[key]);
+  const matches = directMatches.length ? directMatches : findMatches((key) => profileValue(profile, key));
+  const [profileKey] = matches;
+  if (matches.length !== 1 || !profileKey) return;
   const hash = await hashField(field);
-  const entry: CacheEntry = { hash, label: field.label, profileKey: matches[0], hits: 0, updatedAt: Date.now() };
+  const entry: CacheEntry = { hash, label: field.label, profileKey, hits: 0, updatedAt: Date.now(), learned: true };
   await db.transaction('rw', db.mappingCache, async () => {
     const previous = await db.mappingCache.get(hash);
     await db.mappingCache.put({

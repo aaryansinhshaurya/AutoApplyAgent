@@ -1,14 +1,15 @@
 import { LearnMessage } from '../lib/messages';
 import type { FieldTarget } from './extract';
 
-function selectedValue({ control, choices }: FieldTarget): string {
+function selectedValue({ control, choices, field }: FieldTarget): string {
   if (choices.length) {
     const selected = choices.flatMap((choice, index) => choice.checked ? [index] : []);
-    if (selected.length !== 1) return '';
-    return target.field.options?.[selected[0]] ?? choices[selected[0]].value;
+    const [index] = selected;
+    if (selected.length !== 1 || index === undefined) return '';
+    return field.options?.[index] ?? choices[index]?.value ?? '';
   }
   if (control instanceof HTMLSelectElement) {
-    return control.selectedOptions.length === 1 ? control.selectedOptions[0].label : '';
+    return control.selectedOptions.length === 1 ? control.selectedOptions[0]?.label ?? '' : '';
   }
   if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
     return control.type === 'file' ? '' : control.value.trim();

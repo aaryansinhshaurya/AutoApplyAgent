@@ -2,16 +2,18 @@ import { orchestrate } from '../background/orchestrator';
 import { loadProviderSettings, providerStatus, saveProviderSettings } from '../background/providers/types';
 import { learnCorrection } from '../background/resolvers/cache';
 import { db } from '../lib/db';
+import { handleOutreach } from '../background/outreach/route';
 import {
-  CacheReply, FillMessage, FillReply, HistoryMessage, LearnMessage, ProviderMessage, ProviderReply, RunsReply,
+  CacheReply, FillMessage, FillReply, HistoryMessage, LearnMessage, OutreachReply, OutreachRequest,
+  ProviderMessage, ProviderReply, RunsReply,
 } from '../lib/messages';
-import { clearProgress, loadProgress } from '../lib/storage';
+import { clearOutreachEditor, clearProgress, loadProgress } from '../lib/storage';
 
 export default defineBackground(() => {
   void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
   chrome.tabs.onRemoved.addListener((tabId) => {
-    void clearProgress(tabId).catch(() => {});
+    void Promise.allSettled([clearProgress(tabId), clearOutreachEditor(tabId)]);
   });
 
   chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
@@ -48,6 +50,15 @@ export default defineBackground(() => {
       return true;
     }
     if (sender.url !== chrome.runtime.getURL('popup.html')) return;
+    const outreach = OutreachRequest.safeParse(raw);
+    if (outreach.success) {
+      const message = outreach.data;
+      void navigator.locks.request(`autoapply:outreach:${message.tabId}`, () => handleOutreach(message)).then(
+        (result) => reply(OutreachReply.parse(result)),
+        () => reply({ kind: 'error', message: 'Could not run outreach. Try again.' }),
+      );
+      return true;
+    }
     const parsed = FillMessage.safeParse(raw);
     if (!parsed.success) return;
     const { tabId } = parsed.data;

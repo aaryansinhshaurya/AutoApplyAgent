@@ -68,6 +68,7 @@ export const CacheEntrySchema = z.object({
   profileKey: ProfileKeySchema,
   hits: z.number().int().nonnegative(),
   updatedAt: z.number().nonnegative(),
+  learned: z.boolean().optional(),
 });
 export type CacheEntry = z.infer<typeof CacheEntrySchema>;
 
@@ -79,6 +80,76 @@ export const ResumeFileSchema = z.object({
   base64: z.string().min(1).max(Math.ceil(MAX_RESUME_BYTES / 3) * 4),
 });
 export type ResumeFile = z.infer<typeof ResumeFileSchema>;
+
+export const OutreachChannelSchema = z.enum(['linkedin', 'email']);
+export const LinkedInModeSchema = z.enum(['message', 'note']);
+
+// LinkedIn invitation-note limits depend on the account. The DM limit is a drafting preference.
+export const LINKEDIN_NOTE_MAX = 200;
+export const LINKEDIN_MESSAGE_MAX = 1000;
+export const OUTREACH_EMAIL_MAX = 3000;
+export const MAX_OUTREACH_FILES = 4; // Plus the optional resume.
+export const RESUME_ATTACHMENT_ID = 'profile.resumeFile';
+
+export const RecipientSchema = z.object({
+  name: z.string().trim().max(180),
+  title: z.string().trim().max(220).optional(),
+  company: z.string().trim().max(180).optional(),
+  about: z.string().trim().max(1200).optional(),
+  profileUrl: z.url().max(500).optional(),
+  email: z.email().max(254).optional(),
+});
+export type Recipient = z.infer<typeof RecipientSchema>;
+
+const RecipientList = z.array(z.string().trim().min(1).max(254)).max(20);
+export const DraftSchema = z.object({
+  channel: OutreachChannelSchema,
+  from: z.string().max(254).optional(),
+  to: RecipientList.min(1),
+  cc: RecipientList.default([]),
+  bcc: RecipientList.default([]),
+  subject: z.string().trim().max(160).optional(),
+  body: z.string().trim().min(1).max(OUTREACH_EMAIL_MAX),
+  attachments: z.array(z.string().min(1)).max(MAX_OUTREACH_FILES + 1).default([]),
+});
+export type Draft = z.infer<typeof DraftSchema>;
+
+export const OutreachSettingsSchema = z.object({
+  goal: z.string().trim().max(450),
+  linkedinTemplate: z.string().trim().max(1700),
+  emailTemplate: z.string().trim().max(1700),
+  signature: z.string().trim().max(240),
+  linkedInNoteLimit: z.number().int().min(50).max(300),
+  linkedInMessageLimit: z.number().int().min(100).max(OUTREACH_EMAIL_MAX),
+  attachResume: z.boolean(),
+  files: z.array(z.object({ id: z.string().uuid(), file: ResumeFileSchema })).max(MAX_OUTREACH_FILES),
+});
+export type OutreachSettings = z.infer<typeof OutreachSettingsSchema>;
+export const DEFAULT_OUTREACH_SETTINGS: OutreachSettings = {
+  goal: 'Introduce myself and ask about relevant opportunities.',
+  linkedinTemplate: '',
+  emailTemplate: '',
+  signature: '',
+  linkedInNoteLimit: LINKEDIN_NOTE_MAX,
+  linkedInMessageLimit: LINKEDIN_MESSAGE_MAX,
+  attachResume: true,
+  files: [],
+};
+
+export const OutreachEditorSchema = z.object({
+  channel: OutreachChannelSchema,
+  linkedInMode: LinkedInModeSchema,
+  recipient: RecipientSchema,
+  goal: z.string().max(450),
+  from: z.string().max(254),
+  to: z.string().max(4500),
+  cc: z.string().max(4500),
+  bcc: z.string().max(4500),
+  subject: z.string().max(160),
+  body: z.string().max(OUTREACH_EMAIL_MAX),
+  attachments: DraftSchema.shape.attachments,
+});
+export type OutreachEditor = z.infer<typeof OutreachEditorSchema>;
 
 // Defaults are eligible for free-tier use with a free-tier account.
 export const DEFAULT_MODELS = {

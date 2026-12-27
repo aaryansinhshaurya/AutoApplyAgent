@@ -1,4 +1,4 @@
-import { compactText, matchingIndex, normalizeLabel } from '../lib/normalize';
+import { compactText, matchingDialingCode, matchingIndex, normalizeLabel } from '../lib/normalize';
 import type { FillResult, Resolution, ResumeFile } from '../lib/schema';
 import { availableOptions, customOptions, dispatchValueEvents, enabled, setNativeValue, visible } from './dom-utils';
 import { isOccupied, type FieldTarget } from './extract';
@@ -15,45 +15,51 @@ function interactable(control: HTMLElement): boolean {
 
 function findOption(labels: string[], values: string[], value: string): number {
   const labelIndex = matchingIndex(labels, value);
-  return labelIndex >= 0 ? labelIndex : matchingIndex(values, value);
+  if (labelIndex >= 0) return labelIndex;
+  const valueIndex = matchingIndex(values, value);
+  if (valueIndex >= 0) return valueIndex;
+  return value.startsWith('+') ? matchingDialingCode(labels, values, value) : -1;
 }
 
 function fillSelect(select: HTMLSelectElement, values: string[]): boolean {
   const options = availableOptions(select);
   const labels = options.map((option) => option.label);
   const optionValues = options.map((option) => option.value);
-  const indexes = values.map((value) => findOption(labels, optionValues, value));
-  if (indexes.some((index) => index < 0) || (!select.multiple && indexes.length !== 1)) return false;
+  const selected = values.map((value) => options[findOption(labels, optionValues, value)]).filter((option) => option !== undefined);
+  const [first] = selected;
+  if (!first || selected.length !== values.length || (!select.multiple && selected.length !== 1)) return false;
 
   if (select.multiple) {
-    for (const index of indexes) options[index].selected = true;
+    for (const option of selected) option.selected = true;
   } else {
-    setNativeValue(select, options[indexes[0]].value);
+    setNativeValue(select, first.value);
     // A site can reuse the same value on more than one option.
-    if (!options[indexes[0]].selected) options[indexes[0]].selected = true;
+    if (!first.selected) first.selected = true;
   }
   dispatchValueEvents(select);
-  return indexes.every((index) => options[index].selected);
+  return selected.every((option) => option.selected);
 }
 
 function fillChoices(target: FieldTarget, values: string[]): boolean {
   const { choices, field } = target;
-  if (field.type === 'checkbox' && choices.length === 1) {
-    if (values.length !== 1) return false;
-    const answer = normalizeLabel(values[0]);
-    if (['false', 'no', 'off', '0', 'unchecked'].includes(answer)) return !choices[0].checked;
+  const [firstChoice] = choices;
+  const [firstValue] = values;
+  if (field.type === 'checkbox' && choices.length === 1 && firstChoice) {
+    if (values.length !== 1 || !firstValue) return false;
+    const answer = normalizeLabel(firstValue);
+    if (['false', 'no', 'off', '0', 'unchecked'].includes(answer)) return !firstChoice.checked;
     if (!['true', 'yes', 'on', '1', 'checked'].includes(answer)) return false;
-    if (!interactable(choices[0])) return false;
-    if (!choices[0].checked) choices[0].click();
-    return choices[0].checked;
+    if (!interactable(firstChoice)) return false;
+    if (!firstChoice.checked) firstChoice.click();
+    return firstChoice.checked;
   }
 
   if (field.type === 'radio' && values.length !== 1) return false;
   const choiceValues = choices.map((choice) => choice.value);
   const selected = new Set(values.map((value) => findOption(field.options ?? [], choiceValues, value)));
   if (selected.has(-1)) return false;
-  const controls = [...selected].map((index) => choices[index]);
-  if (controls.some((control) => !interactable(control))) return false;
+  const controls = [...selected].map((index) => choices[index]).filter((control) => control !== undefined);
+  if (controls.length !== selected.size || controls.some((control) => !interactable(control))) return false;
   for (const control of controls) {
     if (control.isConnected && !control.checked) control.click();
   }
@@ -142,8 +148,9 @@ export async function fillField(
   if (value === null) return { fieldId, status: 'skipped', reason: 'Needs review' };
 
   const values = Array.isArray(value) ? value : [value];
+  const [firstValue] = values;
   let filled = false;
-  if (!values.length) return { fieldId, status: 'skipped', reason: 'Needs review' };
+  if (firstValue === undefined) return { fieldId, status: 'skipped', reason: 'Needs review' };
 
   if (field.type === 'file' && control instanceof HTMLInputElement) {
     filled = resume !== undefined && attachResume(control, resume);
@@ -152,9 +159,9 @@ export async function fillField(
   } else if (field.type === 'radio' || field.type === 'checkbox') {
     filled = fillChoices(target, values);
   } else if (field.type === 'custom-select') {
-    filled = values.length === 1 && await fillCustomSelect(control, values[0], readOptions);
+    filled = values.length === 1 && await fillCustomSelect(control, firstValue, readOptions);
   } else if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
-    const text = values[0];
+    const text = firstValue;
     const fits = control.maxLength < 0 || text.length <= control.maxLength;
     if (values.length === 1 && fits) {
       setNativeValue(control, text);
