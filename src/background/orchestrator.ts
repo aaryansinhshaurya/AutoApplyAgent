@@ -26,8 +26,14 @@ async function injectFrames(tabId: number): Promise<FrameTarget[]> {
       files: [CONTENT_SCRIPT],
     });
   } catch {
-    // An inaccessible embedded frame may block all-frame injection on Chrome.
-    return await chrome.scripting.executeScript({ target: { tabId }, files: [CONTENT_SCRIPT] });
+    // An unrelated or restricted iframe can block a single all-frame injection.
+    const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => []);
+    const frameIds = [0, ...(frames ?? []).filter(({ frameId, url }) => frameId !== 0 &&
+      /^(?:https?:\/\/|about:(?:blank|srcdoc)$)/i.test(url)).map(({ frameId }) => frameId)];
+    const injected = await Promise.allSettled(frameIds.map((frameId) => chrome.scripting.executeScript({
+      target: { tabId, frameIds: [frameId] }, files: [CONTENT_SCRIPT],
+    })));
+    return injected.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
   }
 }
 
@@ -93,16 +99,25 @@ export async function orchestrate(tabId: number, runId: string, resumeId?: strin
       return;
     }
 
-    const frames = await injectFrames(tabId).catch(() => []);
+    let frames = await injectFrames(tabId).catch(() => []);
     if (!frames.length || (await chrome.tabs.get(tabId)).url !== tab.url) {
       await progress('error', { error: 'Chrome could not access this page. Open the application and try again.' });
       return;
     }
 
-    const extracted = await Promise.allSettled(frames.map(async (frame) => {
+    const scan = () => Promise.allSettled(frames.map(async (frame) => {
       const message = ExtractMessage.parse({ type: 'EXTRACT', runId, frameId: frame.frameId });
       return ExtractReply.parse(await chrome.tabs.sendMessage(tabId, message, frameAddress(frame)));
     }));
+    let extracted = await scan();
+    for (const wait of [250, 550, 900]) {
+      if (extracted.every((result) => result.status === 'rejected') ||
+          extracted.some((result) => result.status === 'fulfilled' && result.value.length)) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, wait));
+      const ready = await injectFrames(tabId).catch(() => []);
+      if (ready.length) frames = ready;
+      extracted = await scan();
+    }
     const fields: Field[] = extracted.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
     trace.fields = fields;
     if (fields.length) trace.adapter = [...new Set(fields.map(({ adapter }) => adapter))].join(', ');
@@ -119,7 +134,6 @@ export async function orchestrate(tabId: number, runId: string, resumeId?: strin
     const baseline = await resolveFields(fields, profile);
     let resolutions = baseline.resolutions;
     const candidates = getLLMCandidates(fields, resolutions);
-    let notice: string | undefined;
     if (candidates.length) {
       const settings = await loadProviderSettings().catch(() => undefined);
       const providers = settings ? configuredProviders(settings) : [];
@@ -129,17 +143,14 @@ export async function orchestrate(tabId: number, runId: string, resumeId?: strin
         const ai = await resolveWithLLM(candidates, profile, jobDescription, providers).catch(() => ({
           resolutions: [],
           stats: { calls: 0, ms: 0, retries: 0 },
-          notice: 'AI drafting was unavailable. Review the remaining fields.',
+          notice: 'AI drafting was unavailable.',
         }));
         const drafted = new Map(ai.resolutions.map((resolution) => [resolution.fieldId, resolution]));
         resolutions = resolutions.map((resolution) => drafted.get(resolution.fieldId) ?? resolution);
-        notice = ai.notice;
         trace.llm = ai.stats;
-        if (notice) trace.errors.push(notice);
+        if (ai.notice) trace.errors.push(ai.notice);
       } else if (!settings) {
-        notice = 'Could not load AI provider settings. Review them in Options.';
-      } else {
-        notice = 'Enable an AI provider in Options to draft answers for remaining fields.';
+        trace.errors.push('Could not load AI provider settings.');
       }
     }
     const existing = new Set(fields.filter(({ occupied }) => occupied).map(({ id }) => id));
@@ -151,7 +162,6 @@ export async function orchestrate(tabId: number, runId: string, resumeId?: strin
       return;
     }
     const plan = indexPlan(resolutions);
-    const draftIds = new Set(resolutions.filter(({ source }) => source === 'llm').map(({ fieldId }) => fieldId));
     const resumeFields = new Set(fields.filter((field) => field.type === 'file').map((field) => field.id));
 
     await progress('fill', { total: fields.length });
@@ -178,10 +188,6 @@ export async function orchestrate(tabId: number, runId: string, resumeId?: strin
     await progress('done', {
       done: results.filter((result) => result.status === 'ok').length,
       total: fields.length,
-      needsReview: results.filter((result) => result.reason === 'Needs review').length,
-      failed: results.filter((result) => result.status === 'failed').length,
-      aiDrafts: results.filter((result) => result.status === 'ok' && draftIds.has(result.fieldId)).length,
-      notice,
     });
   } catch {
     await progress('error', { error: 'AutoApplyAgent could not read your profile or fill this page.' });

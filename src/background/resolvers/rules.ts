@@ -1,4 +1,5 @@
-import { compactText, matchingDialingCode, matchingIndex, normalizeLabel } from '../../lib/normalize';
+import { compactText, degreeLevel, matchProfileOption, matchingIndex, normalizeLabel, yesNo } from '../../lib/normalize';
+import { phoneDetails } from '../../lib/phone';
 import { PROFILE_FIELDS, type ProfileKey } from '../../lib/profile-keys';
 import { defaultResume, latestFirst } from '../../lib/profile';
 import type { Field, Profile, Resolution } from '../../lib/schema';
@@ -27,6 +28,8 @@ function keyFor(field: Field, label: string): ProfileKey | undefined {
     return;
   }
 
+  if (field.phonePart === 'mobile-country-code') return 'mobileCountryCode';
+  if (field.phonePart === 'country-code') return 'phoneCountryCode';
   if (label === 'country code') {
     if (tokens.includes('tel-country-code')) return 'phoneCountryCode';
     if (tokens.includes('country') || /\baddress\b/i.test(field.section ?? '')) return 'countryCode';
@@ -37,6 +40,10 @@ function keyFor(field: Field, label: string): ProfileKey | undefined {
   // Specific visible labels such as LinkedIn take precedence over generic autocomplete=url.
   const labelKey = profilesByLabel.get(label);
   if (labelKey) return labelKey;
+  if (/^(?:are you (?:currently )?(?:legally )?(?:eligible|authori[sz]ed) to work|do you have (?:the )?(?:legal )?right to work)\b/.test(label)) {
+    return 'workAuthorization';
+  }
+  if (/^(?:will|do|would) you\b.*\b(?:require|need)\b.*\bsponsorship\b/.test(label)) return 'requiresSponsorship';
   for (const token of tokens) {
     const key = profilesByAutocomplete.get(token);
     if (key) return key;
@@ -76,12 +83,17 @@ export function profileValue(profile: Profile, key: ProfileKey): string {
       return details.mobilePhone ?? '';
     case 'mobilePhone':
       return details.phone ?? '';
+    case 'phoneType':
+      return 'Mobile';
+    case 'phoneCountryCode':
     case 'mobileCountryCode':
-      return details.phoneCountryCode ?? '';
+      return phoneDetails(profile, key === 'mobileCountryCode').country.code;
     case 'school':
       return latestFirst(profile.education)[0]?.college ?? '';
-    case 'degree':
-      return latestFirst(profile.education)[0]?.degree ?? '';
+    case 'degree': {
+      const education = latestFirst(profile.education)[0];
+      return education?.degree || (education?.course && degreeLevel(education.course) ? education.course : '');
+    }
     case 'program':
       return latestFirst(profile.education)[0]?.course ?? '';
     case 'major':
@@ -148,7 +160,9 @@ export function resolveProfileKey(
   if (field.occupied || field.type === 'file' ||
       DEFINITION_BY_KEY.get(key)?.manualOnly || isManualProfileField(field) ||
       /\b(?:username|current-password|new-password|one-time-code)\b/i.test(field.autocomplete ?? '')) return;
+  if (field.phonePart && keyFor(field, normalizeLabel(field.label)) !== key) return;
   let value = profileValue(profile, key);
+  let phoneCountry: Resolution['phoneCountry'];
   if (key === 'workMode' && field.options?.length && profile.workModes?.length) {
     const modes = profile.workModes.map((mode) => {
       const aliases = mode === 'On-site' ? [mode, 'Onsite'] : [mode];
@@ -176,17 +190,28 @@ export function resolveProfileKey(
     }
   }
   if (key === 'phoneCountryCode' || key === 'mobileCountryCode') {
-    if (field.options?.length) {
-      const index = matchingDialingCode(field.options, field.optionValues ?? [], value, profile.details.country, profile.details.countryCode);
-      value = field.options[index] ?? value;
-    } else if (field.inputType === 'number') {
-      value = value.replace(/^\+/, '');
-    }
+    phoneCountry = phoneDetails(profile, key === 'mobileCountryCode').country;
+    value = phoneCountry.code;
+    if (field.options?.length || field.type === 'custom-select') value ||= phoneCountry.name || phoneCountry.iso;
+    if (field.inputType === 'number') value = value.replace(/^\+/, '');
+  }
+  if (key === 'phone' || key === 'mobilePhone') {
+    const { raw, parsed } = phoneDetails(profile, key === 'mobilePhone');
+    const national = field.phonePart === 'national-number' || field.autocomplete?.split(/\s+/).includes('tel-national');
+    if (parsed) value = !national && /^\s*(?:\+|00)/.test(raw) && field.inputType !== 'number'
+      ? parsed.number : parsed.nationalNumber;
+  }
+  if (key === 'workAuthorization' || key === 'requiresSponsorship') {
+    value = yesNo(value) ?? value;
+  }
+  if (field.options?.length && value) {
+    const match = matchProfileOption(field.options, field.optionValues ?? [], value, key, phoneCountry);
+    value = field.options[match] ?? value;
   }
   if (field.type === 'text') value = compactText(value.replace(/\r?\n/g, key === 'fullAddress' || key === 'addressLine1' || key === 'permanentAddress' ? ', ' : ' '));
   if (field.inputType === 'date' && /^\d{4}-\d{2}$/.test(value)) return;
   if (!value || !compatible(field, value)) return;
-  return { fieldId: field.id, value, source, confidence, profileKey: key };
+  return { fieldId: field.id, value, source, confidence, profileKey: key, phoneCountry };
 }
 
 export function resolveWithRules(field: Field, profile: Profile): Resolution | undefined {

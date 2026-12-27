@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { normalizeLabel } from '../../../lib/normalize';
+import { normalizeLabel, yesNo } from '../../../lib/normalize';
 import { readFileAsBase64 } from '../../../lib/files';
 import { PROFILE_GROUPS, type ProfileKey } from '../../../lib/profile-keys';
 import { latestFirst } from '../../../lib/profile';
@@ -180,13 +180,25 @@ export default function ProfilePage() {
                       value={fields.filter(({ key }) => profile.details[key]?.trim()).length} />
                   </summary>
                   <div className="disclosure-content grid gap-4 sm:grid-cols-2">
-                    {fields.map((field) => (
+                    {fields.map((field) => {
+                      const saved = profile.details[field.key] ?? '';
+                      const yesNoField = field.key === 'workAuthorization' || field.key === 'requiresSponsorship';
+                      const answer = yesNoField ? yesNo(saved) : undefined;
+                      return (
                       <label className={`field-label ${'multiline' in field ? 'sm:col-span-2' : ''}`} key={field.key}>
                         {field.label}
                         {'manualOnly' in field && (
                           <span className="ml-2 text-xs font-normal text-slate-600">Review on the application</span>
                         )}
-                        {'multiline' in field
+                        {yesNoField ? (
+                          <select className="field-input" data-filled={Boolean(saved)} value={answer ?? saved}
+                            onChange={(event) => updateDetail(field.key, event.target.value)}>
+                            <option value="">Select an answer</option>
+                            {saved && !answer && <option value={saved}>{saved}</option>}
+                            <option value="Yes">Yes</option>
+                            <option value="No">No</option>
+                          </select>
+                        ) : 'multiline' in field
                           ? <textarea rows={3} className="field-input" data-filled={Boolean(profile.details[field.key]?.trim())}
                               value={profile.details[field.key] ?? ''}
                               onChange={(event) => updateDetail(field.key, event.target.value)} />
@@ -196,7 +208,8 @@ export default function ProfilePage() {
                               value={profile.details[field.key] ?? ''}
                               onChange={(event) => updateDetail(field.key, event.target.value)} />}
                       </label>
-                    ))}
+                      );
+                    })}
                   </div>
                 </details>
               </div>

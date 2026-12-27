@@ -18,6 +18,7 @@ export const FieldSchema = z.object({
   autocomplete: z.string().optional(),
   inputType: z.string().optional(),
   optionValues: z.array(z.string()).optional(),
+  phonePart: z.enum(['country-code', 'mobile-country-code', 'national-number']).optional(),
   occupied: z.boolean().default(false),
   multiple: z.boolean().optional(),
 });
@@ -29,9 +30,10 @@ export const ResolutionSchema = z.object({
   source: ResolutionSourceSchema,
   confidence: z.number().min(0).max(1),
   profileKey: ProfileKeySchema.optional(),
+  phoneCountry: z.object({ code: z.string(), iso: z.string(), name: z.string() }).optional(),
 });
 export type Resolution = z.infer<typeof ResolutionSchema>;
-// Resolvers below this confidence are displayed for review without changing the field.
+// Keep ambiguous matches out of the autofill plan.
 export const MIN_FILL_CONFIDENCE = 0.85;
 
 export const FillResultSchema = z.object({

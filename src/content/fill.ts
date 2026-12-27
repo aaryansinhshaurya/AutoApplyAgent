@@ -1,4 +1,4 @@
-import { compactText, matchingDialingCode, matchingIndex, normalizeLabel } from '../lib/normalize';
+import { compactText, matchProfileOption, normalizeLabel } from '../lib/normalize';
 import type { FillResult, Resolution, ResumeFile } from '../lib/schema';
 import { availableOptions, customOptions, dispatchValueEvents, enabled, setNativeValue, visible } from './dom-utils';
 import { isOccupied, type FieldTarget } from './extract';
@@ -8,24 +8,17 @@ const DROPDOWN_WAIT_MS = 500;
 const DROPDOWN_POLL_MS = 50;
 type OptionReader = (control: HTMLElement) => HTMLElement[];
 
-function interactable(control: HTMLElement): boolean {
-  return control.isConnected && enabled(control) &&
+function interactable(control: HTMLElement, allowReadOnly = false): boolean {
+  return control.isConnected && enabled(control, allowReadOnly) &&
     (visible(control) || (control instanceof HTMLInputElement && Array.from(control.labels ?? []).some(visible)));
 }
 
-function findOption(labels: string[], values: string[], value: string): number {
-  const labelIndex = matchingIndex(labels, value);
-  if (labelIndex >= 0) return labelIndex;
-  const valueIndex = matchingIndex(values, value);
-  if (valueIndex >= 0) return valueIndex;
-  return value.startsWith('+') ? matchingDialingCode(labels, values, value) : -1;
-}
-
-function fillSelect(select: HTMLSelectElement, values: string[]): boolean {
+function fillSelect(select: HTMLSelectElement, values: string[], target: FieldTarget): boolean {
   const options = availableOptions(select);
   const labels = options.map((option) => option.label);
   const optionValues = options.map((option) => option.value);
-  const selected = values.map((value) => options[findOption(labels, optionValues, value)]).filter((option) => option !== undefined);
+  const selected = values.map((value) => options[matchProfileOption(labels, optionValues, value, target.profileKey, target.phoneCountry)])
+    .filter((option) => option !== undefined);
   const [first] = selected;
   if (!first || selected.length !== values.length || (!select.multiple && selected.length !== 1)) return false;
 
@@ -47,7 +40,6 @@ function fillChoices(target: FieldTarget, values: string[]): boolean {
   if (field.type === 'checkbox' && choices.length === 1 && firstChoice) {
     if (values.length !== 1 || !firstValue) return false;
     const answer = normalizeLabel(firstValue);
-    if (['false', 'no', 'off', '0', 'unchecked'].includes(answer)) return !firstChoice.checked;
     if (!['true', 'yes', 'on', '1', 'checked'].includes(answer)) return false;
     if (!interactable(firstChoice)) return false;
     if (!firstChoice.checked) firstChoice.click();
@@ -56,7 +48,7 @@ function fillChoices(target: FieldTarget, values: string[]): boolean {
 
   if (field.type === 'radio' && values.length !== 1) return false;
   const choiceValues = choices.map((choice) => choice.value);
-  const selected = new Set(values.map((value) => findOption(field.options ?? [], choiceValues, value)));
+  const selected = new Set(values.map((value) => matchProfileOption(field.options ?? [], choiceValues, value, target.profileKey)));
   if (selected.has(-1)) return false;
   const controls = [...selected].map((index) => choices[index]).filter((control) => control !== undefined);
   if (controls.length !== selected.size || controls.some((control) => !interactable(control))) return false;
@@ -66,14 +58,17 @@ function fillChoices(target: FieldTarget, values: string[]): boolean {
   return controls.every((control) => control.checked);
 }
 
-async function dropdownOption(control: HTMLElement, value: string, readOptions: OptionReader): Promise<HTMLElement | undefined> {
+async function dropdownOption(target: FieldTarget, value: string, readOptions: OptionReader): Promise<HTMLElement | undefined> {
+  const { control, profileKey, phoneCountry } = target;
   const deadline = performance.now() + DROPDOWN_WAIT_MS;
   do {
     const options = readOptions(control);
-    const index = findOption(
+    const index = matchProfileOption(
       options.map((option) => compactText(option.textContent ?? '')),
       options.map((option) => option.getAttribute('data-value') ?? ''),
       value,
+      profileKey,
+      phoneCountry,
     );
     if (index >= 0) return options[index];
     if (!control.isConnected) return;
@@ -81,8 +76,9 @@ async function dropdownOption(control: HTMLElement, value: string, readOptions: 
   } while (performance.now() < deadline);
 }
 
-async function fillCustomSelect(control: HTMLElement, value: string, readOptions: OptionReader): Promise<boolean> {
-  if (!visible(control) || !enabled(control)) return false;
+async function fillCustomSelect(target: FieldTarget, value: string, readOptions: OptionReader): Promise<boolean> {
+  const { control } = target;
+  if (!visible(control) || !enabled(control, true)) return false;
   if (control.getAttribute('aria-expanded') !== 'true') {
     control.focus({ preventScroll: true });
     control.click();
@@ -91,13 +87,14 @@ async function fillCustomSelect(control: HTMLElement, value: string, readOptions
     }
   }
 
-  let option = await dropdownOption(control, value, readOptions);
+  let option = await dropdownOption(target, value, readOptions);
   const input = control instanceof HTMLInputElement ? control : control.querySelector('input');
   if (!option && input && enabled(input) && visible(input) && !input.value) {
-    setNativeValue(input, value);
+    const query = target.phoneCountry?.name || value;
+    setNativeValue(input, query);
     input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-    option = await dropdownOption(control, value, readOptions);
-    if (!option && input.isConnected && input.value === value) {
+    option = await dropdownOption(target, value, readOptions);
+    if (!option && input.isConnected && input.value === query) {
       setNativeValue(input, '');
       input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     }
@@ -141,25 +138,37 @@ export async function fillField(
   const fieldId = field.id;
   const anchoredFile = field.type === 'file' && control.isConnected && enabled(control) &&
     target.fileAnchor?.isConnected && visible(target.fileAnchor);
-  if (!interactable(control) && !anchoredFile) {
+  if (!interactable(control, field.type === 'custom-select') && !anchoredFile) {
     return { fieldId, status: 'failed', reason: 'Field became unavailable' };
   }
   if (isOccupied(target)) return { fieldId, status: 'skipped', reason: 'Existing answer' };
-  if (value === null) return { fieldId, status: 'skipped', reason: 'Needs review' };
+  if (value === null) return { fieldId, status: 'skipped', reason: 'No matching answer' };
 
   const values = Array.isArray(value) ? value : [value];
   const [firstValue] = values;
   let filled = false;
-  if (firstValue === undefined) return { fieldId, status: 'skipped', reason: 'Needs review' };
+  if (firstValue === undefined) return { fieldId, status: 'skipped', reason: 'No matching answer' };
+  if (field.type === 'checkbox' && target.choices.length === 1 &&
+      /^(?:false|no|off|0|unchecked)$/.test(normalizeLabel(firstValue))) {
+    return { fieldId, status: 'skipped', reason: 'Already unchecked' };
+  }
 
   if (field.type === 'file' && control instanceof HTMLInputElement) {
     filled = resume !== undefined && attachResume(control, resume);
   } else if (field.type === 'select' && control instanceof HTMLSelectElement) {
-    filled = fillSelect(control, values);
+    filled = fillSelect(control, values, target);
   } else if (field.type === 'radio' || field.type === 'checkbox') {
     filled = fillChoices(target, values);
   } else if (field.type === 'custom-select') {
-    filled = values.length === 1 && await fillCustomSelect(control, firstValue, readOptions);
+    const root = control.getRootNode();
+    const focusRoot = root instanceof ShadowRoot ? root : control.ownerDocument;
+    const previous = focusRoot.activeElement;
+    try {
+      filled = values.length === 1 && await fillCustomSelect(target, firstValue, readOptions);
+    } finally {
+      const active = focusRoot.activeElement;
+      if (active instanceof HTMLElement && active !== previous && control.contains(active)) active.blur();
+    }
   } else if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
     const text = firstValue;
     const fits = control.maxLength < 0 || text.length <= control.maxLength;
@@ -168,7 +177,9 @@ export async function fillField(
       if (control.value === text) {
         dispatchValueEvents(control);
         await Promise.resolve();
-        filled = control.value === text;
+        const phone = target.profileKey === 'phone' || target.profileKey === 'mobilePhone';
+        filled = control.value === text || phone && /\d/.test(text) &&
+          control.value.replace(/\D/g, '') === text.replace(/\D/g, '');
       }
     }
   }

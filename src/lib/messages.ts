@@ -70,10 +70,6 @@ export const ProgressMessage = z.object({
   stage: z.enum(['extract', 'resolve', 'generate', 'fill', 'done', 'error']),
   done: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
-  needsReview: z.number().int().nonnegative().optional(),
-  failed: z.number().int().nonnegative().optional(),
-  aiDrafts: z.number().int().nonnegative().optional(),
-  notice: z.string().optional(),
   error: z.string().optional(),
 });
 export type Progress = z.infer<typeof ProgressMessage>;

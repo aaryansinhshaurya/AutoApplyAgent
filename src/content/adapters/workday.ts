@@ -8,6 +8,8 @@ const automationLabels = new Map([
   ['legalNameSection_firstName', 'First name'],
   ['legalNameSection_lastName', 'Last name'],
   ['legalNameSection_middleName', 'Middle name'],
+  ['legalNameSection_localFirstName', 'Local given name'],
+  ['legalNameSection_localLastName', 'Local family name'],
   ['preferredNameSection_firstName', 'Preferred name'],
   ['addressSection_addressLine1', 'Address line 1'],
   ['addressSection_addressLine2', 'Address line 2'],
@@ -19,6 +21,9 @@ const automationLabels = new Map([
   ['phone-number', 'Phone number'],
   ['mobile-number', 'Mobile number'],
   ['phoneCountryCode', 'Phone country code'],
+  ['countryPhoneCode', 'Phone country code'],
+  ['phoneDeviceType', 'Phone device type'],
+  ['phone-device-type', 'Phone device type'],
   ['phoneExtension', 'Phone extension'],
   ['file-upload-input-ref', 'Resume'],
   ['school', 'School or university'],
@@ -45,6 +50,11 @@ export const workdayAdapter: Adapter = {
   detect: (doc) => /(?:^|\.)myworkdayjobs\.com$/i.test(doc.location.hostname) ||
     Boolean(doc.querySelector('[data-automation-id="legalNameSection_firstName"]')),
   extract: (doc, frameId) => extractFields(doc, frameId, 'workday', {
+    customSelect: [
+      'button[aria-haspopup="true"][aria-expanded]', 'button[data-automation-id="phoneDeviceType"]',
+      'button[data-automation-id="phone-device-type"]', 'button[data-automation-id="countryPhoneCode"]',
+      'button[data-automation-id="phoneCountryCode"]', 'button[data-automation-id="degree"]',
+    ].join(', '),
     label(control) {
       const id = control.getAttribute('data-automation-id') || control.id;
       const label = automationLabels.get(id);

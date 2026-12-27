@@ -243,25 +243,10 @@
     border-radius: 0;
   }
   .popup-details .disclosure-content { padding: 2px 2px 4px; }
-  .result-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    padding-top: 12px;
+  .fill-summary {
+    padding-top: 10px;
     border-top: 1px solid #1b503c25;
-  }
-  .result-cell {
-    display: flex;
-    flex-direction: column-reverse;
-    gap: 3px;
-  }
-  .result-cell dt { color: var(--muted); font-size: .75rem; }
-  .result-cell dd {
-    color: var(--moss-700);
-    font-size: 1.25rem;
-    font-weight: 650;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
+    font-weight: 600;
   }
 
   .notice {

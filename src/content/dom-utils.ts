@@ -32,8 +32,9 @@ export function visible(element: Element): boolean {
     !closestComposed(element, '[hidden], [inert], [aria-hidden="true"]');
 }
 
-export function enabled(element: HTMLElement): boolean {
-  return !element.matches(':disabled, [readonly], [aria-disabled="true"], [aria-readonly="true"]') &&
+export function enabled(element: HTMLElement, allowReadOnly = false): boolean {
+  return !element.matches(':disabled, [aria-disabled="true"]') &&
+    (allowReadOnly || !element.matches('[readonly], [aria-readonly="true"]')) &&
     !closestComposed(element, '[inert], [aria-disabled="true"]');
 }
 
@@ -50,10 +51,12 @@ export function resolveIds(element: Element, attribute: string): Element[] {
 export function readLabel(element: HTMLElement): string {
   const labels = 'labels' in element ? (element as NativeControl).labels : null;
   const explicit = Array.from(labels ?? [], (label) => label.innerText || label.textContent).join(' ');
-  const referenced = resolveIds(element, 'aria-labelledby').map((label) => label.textContent).join(' ');
+  const referenced = resolveIds(element, 'aria-labelledby').filter((label) => label !== element)
+    .map((label) => label.textContent).join(' ');
   const aria = element.getAttribute('aria-label');
   const previous = element.previousElementSibling;
-  const nearby = previous?.matches('label, legend, span, p, strong, div') && !previous.children.length
+  const nearby = previous?.matches('label, legend, span, p, strong, div') &&
+    (!previous.children.length || previous.matches('label, legend') && !previous.querySelector('input, select, textarea, button'))
     ? compactText(previous.textContent ?? '')
     : '';
   const adjacent = element.previousSibling?.nodeType === Node.TEXT_NODE

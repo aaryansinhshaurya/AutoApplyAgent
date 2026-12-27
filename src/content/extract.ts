@@ -1,8 +1,8 @@
 import { MAX_JOB_DESCRIPTION_LENGTH } from '../lib/messages';
 import { compactText, normalizeLabel } from '../lib/normalize';
-import type { Field } from '../lib/schema';
+import type { Field, Resolution } from '../lib/schema';
 import {
-  availableOptions, closestComposed, customOptions, elementsInOpenRoots, enabled, groupLabel, readLabel, visible,
+  availableOptions, closestComposed, composedParent, customOptions, elementsInOpenRoots, enabled, groupLabel, readLabel, visible,
 } from './dom-utils';
 
 export type FieldTarget = {
@@ -10,11 +10,14 @@ export type FieldTarget = {
   control: HTMLElement;
   choices: HTMLInputElement[];
   fileAnchor?: HTMLElement;
+  profileKey?: Resolution['profileKey'];
+  phoneCountry?: Resolution['phoneCountry'];
 };
 
 type ExtractOverrides = {
   label?: (control: HTMLElement) => string | undefined;
   fileAnchor?: (input: HTMLInputElement) => HTMLElement | undefined;
+  customSelect?: string;
 };
 
 // Limit extension messages on unusually large pages.
@@ -32,25 +35,25 @@ const DESCRIPTION_BLOCKS = [
 ].join(', ');
 const DESCRIPTION_HEADINGS = /^(?:about (?:the|this) (?:job|role|position)|job description|role overview|what you will do|what you ll do|responsibilities|qualifications|requirements)$/;
 
-function typeOf(control: HTMLElement): Field['type'] | undefined {
+function typeOf(control: HTMLElement, customSelect: string): Field['type'] | undefined {
   if (control instanceof HTMLSelectElement) return 'select';
   if (control instanceof HTMLTextAreaElement) return 'textarea';
   if (control instanceof HTMLInputElement) {
     if (control.type === 'radio' || control.type === 'checkbox' || control.type === 'file') return control.type;
     if (!TEXT_INPUTS.has(control.type)) return undefined;
   }
-  if (control.matches('[role="combobox"], [aria-haspopup="listbox"]')) return 'custom-select';
+  if (control.matches(customSelect)) return 'custom-select';
   if (control instanceof HTMLInputElement) return 'text';
 }
 
 function usable(control: HTMLElement, type: Field['type'], fileAnchor?: HTMLElement): boolean {
-  if (!enabled(control) || closestComposed(control, 'nav, footer, [role="search"]')) return false;
+  if (!enabled(control, type === 'custom-select') || closestComposed(control, 'nav, footer, [role="search"]')) return false;
   if (type === 'custom-select' && control instanceof HTMLButtonElement && control.form && control.type === 'submit') {
     return false;
   }
 
   const form = closestComposed(control, 'form');
-  if (form?.querySelector('input[type="password"]')) return false;
+  if (form && Array.from(form.querySelectorAll('input[type="password"]')).some(visible)) return false;
   if (visible(control)) return true;
 
   // File pickers and native choices can be hidden behind styled labels.
@@ -94,7 +97,8 @@ export function isOccupied(target: FieldTarget): boolean {
       if (control.hasAttribute('data-placeholder')) return false;
       const current = compactText(control.getAttribute('aria-valuetext') ?? control.textContent ?? '');
       if (current && !control.querySelector('[role="listbox"]') &&
-          current !== field.label && !/^(?:(?:please )?(?:select|choose|pick)\b|[-—–]+$)/i.test(current)) {
+          normalizeLabel(current) !== normalizeLabel(field.label) &&
+          !/^(?:(?:please )?(?:select|choose|pick)\b|[-—–]+$)/i.test(current)) {
         return true;
       }
     }
@@ -103,11 +107,56 @@ export function isOccupied(target: FieldTarget): boolean {
     Boolean(control.value.trim());
 }
 
+function pairPhoneControls(targets: FieldTarget[]) {
+  function isNumber(field: Field) {
+    return field.type === 'text' && (
+      /^(?:phone|telephone|mobile|cell|contact)(?: (?:phone|number|no))*$/.test(normalizeLabel(field.label)) ||
+      (field.inputType === 'tel' && !/\b(?:code|extension|area)\b/.test(normalizeLabel(field.label)))
+    );
+  }
+
+  function closeTogether(country: FieldTarget, phone: FieldTarget): boolean {
+    const a = country.control.getBoundingClientRect();
+    const b = phone.control.getBoundingClientRect();
+    if (a.top < b.bottom && b.top < a.bottom) return true;
+    for (let wrapper = composedParent(country.control); wrapper; wrapper = composedParent(wrapper)) {
+      if (wrapper.matches('form, main, body')) break;
+      const contained = targets.filter(({ control }) => wrapper.contains(control));
+      if (contained.some((target) => target === phone)) return contained.length === 2;
+    }
+    return false;
+  }
+
+  for (const [index, country] of targets.entries()) {
+    const { field } = country;
+    const label = normalizeLabel(field.label);
+    const token = field.autocomplete?.split(/\s+/) ?? [];
+    const explicit = token.includes('tel-country-code') || /^(?:(?:phone|mobile) country(?: code)?|country phone(?: code)?|(?:country )?(?:dial|dialing|calling) code|isd code)$/.test(label);
+    const hasCallingCodes = field.options?.some((option) => /\+[1-9]\d{0,2}\b/.test(option));
+    if (!explicit && !/^(?:country|country code)$/.test(label)) continue;
+    if (!explicit && !hasCallingCodes && (token.includes('country') || token.includes('country-name') ||
+        /\baddress\b/.test(normalizeLabel(field.section ?? '')))) continue;
+    if (!explicit && field.type !== 'select' && field.type !== 'custom-select' && label !== 'country code') continue;
+
+    const neighbors = [targets[index + 1], targets[index - 1]];
+    const phone = neighbors.find((candidate) => candidate && !candidate.field.phonePart &&
+      isNumber(candidate.field) && closestComposed(candidate.control, 'form') === closestComposed(country.control, 'form') &&
+      (explicit || hasCallingCodes || closeTogether(country, candidate) ||
+        field.adapter === 'greenhouse' && candidate === targets[index + 1]));
+    if (phone) {
+      field.phonePart = /^(?:mobile|cell)\b/.test(normalizeLabel(phone.field.label)) || label.startsWith('mobile ')
+        ? 'mobile-country-code' : 'country-code';
+      phone.field.phonePart = 'national-number';
+    }
+  }
+}
+
 export function extractFields(doc: Document, frameId: number, adapter: string, overrides: ExtractOverrides = {}): FieldTarget[] {
   const fileAnchors = new Map<HTMLElement, HTMLElement>();
-  const controls = elementsInOpenRoots(doc, CONTROLS).filter((element): element is HTMLElement => {
+  const customSelect = ['[role="combobox"]', '[aria-haspopup="listbox"]', overrides.customSelect].filter(Boolean).join(', ');
+  const controls = elementsInOpenRoots(doc, overrides.customSelect ? `${CONTROLS}, ${overrides.customSelect}` : CONTROLS).filter((element): element is HTMLElement => {
     if (!(element instanceof HTMLElement)) return false;
-    const type = typeOf(element);
+    const type = typeOf(element, customSelect);
     if (type === 'custom-select' && !(element instanceof HTMLInputElement) &&
         element.querySelector('input[role="combobox"]')) return false;
     const fileAnchor = type === 'file' && element instanceof HTMLInputElement ? overrides.fileAnchor?.(element) : undefined;
@@ -118,14 +167,14 @@ export function extractFields(doc: Document, frameId: number, adapter: string, o
   const groups = choiceGroups(controls);
   const targets: FieldTarget[] = [];
   for (const control of controls) {
-    const type = typeOf(control);
+    const type = typeOf(control, customSelect);
     if (!type) continue;
     const choices = control instanceof HTMLInputElement ? groups.get(control) ?? [] : [];
     if (choices.length && choices[0] !== control) continue;
 
     const section = groupLabel(control);
     const explicitLabel = overrides.label?.(control) || readLabel(control);
-    const label = (choices.length > 1 ? section : explicitLabel) || explicitLabel ||
+    const label = (choices.length > 1 ? section || readLabel(control) : explicitLabel) || explicitLabel ||
       compactText(control.getAttribute('name') ?? '');
     const autocomplete = control.getAttribute('autocomplete') ?? undefined;
     if (!label && !autocomplete && type !== 'file') continue;
@@ -162,6 +211,7 @@ export function extractFields(doc: Document, frameId: number, adapter: string, o
     targets.push(target);
     if (targets.length >= MAX_FIELDS_PER_FRAME) break;
   }
+  pairPhoneControls(targets);
   return targets;
 }
 

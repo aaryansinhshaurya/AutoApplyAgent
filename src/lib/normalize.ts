@@ -1,4 +1,4 @@
-import type { Field } from './schema';
+import type { Field, Resolution } from './schema';
 
 export function normalizeLabel(value: string): string {
   return value
@@ -55,6 +55,57 @@ export function matchingDialingCode(
   return matchingCountry.length === 1 ? matchingCountry[0] ?? -1 : -1;
 }
 
+export function yesNo(value: string): 'Yes' | 'No' | undefined {
+  const text = normalizeLabel(value);
+  if (/^(?:yes\b|true$|y$|1$)/.test(text)) return 'Yes';
+  if (/^(?:no\b|false$|n$|0$)/.test(text)) return 'No';
+}
+
+export function degreeLevel(value: string): string | undefined {
+  const text = normalizeLabel(value);
+  if (/^(?:bachelor\b|bachelors\b|bachelor s\b|b ?(?:tech|e|s|sc|a|com|ba|ca|ed)\b)/.test(text)) return 'bachelor';
+  if (/^(?:master\b|masters\b|master s\b|m ?(?:tech|e|s|sc|a|com|ba|ca|ed)\b)/.test(text)) return 'master';
+  if (/^(?:doctor(?:al|ate)?\b|ph ?d\b)/.test(text)) return 'doctorate';
+  if (/^(?:associate\b|associates\b)/.test(text)) return 'associate';
+}
+
+export function matchProfileOption(
+  labels: string[], values: string[], value: string,
+  profileKey?: Resolution['profileKey'], phoneCountry?: Resolution['phoneCountry'],
+): number {
+  if (phoneCountry) {
+    const dial = matchingDialingCode(labels, values, phoneCountry.code, phoneCountry.name, phoneCountry.iso);
+    if (dial >= 0) return dial;
+    const region = phoneCountry.iso ? matchingIndex(values, phoneCountry.iso) : -1;
+    if (region >= 0) return region;
+    if (phoneCountry.name) {
+      const named = matchingIndex(labels, phoneCountry.name);
+      if (named >= 0) return named;
+    }
+  }
+  const label = matchingIndex(labels, value);
+  if (label >= 0) return label;
+  const stored = matchingIndex(values, value);
+  if (stored >= 0) return stored;
+
+  let choices: number[] = [];
+  if (profileKey === 'phoneType' && /^(?:mobile|mobile device|mobile phone|cell|cell phone|cellular)$/.test(normalizeLabel(value))) {
+    choices = labels.flatMap((option, index) =>
+      /^(?:mobile|mobile device|mobile phone|cell|cell phone|cellular)$/.test(normalizeLabel(option)) ? [index] : []);
+  } else if (profileKey === 'degree' && degreeLevel(value)) {
+    choices = labels.flatMap((option, index) => {
+      const text = normalizeLabel(option);
+      return /^(?:bachelor(?: s|s)?|master(?: s|s)?|associate(?: s|s)?|doctorate|doctoral|ph ?d)(?: degree)?$/.test(text) &&
+        degreeLevel(text) === degreeLevel(value) ? [index] : [];
+    });
+  } else if ((profileKey === 'workAuthorization' || profileKey === 'requiresSponsorship') && yesNo(value)) {
+    choices = labels.flatMap((option, index) => yesNo(option) === yesNo(value) ? [index] : []);
+  } else if (value.startsWith('+')) {
+    return matchingDialingCode(labels, values, value);
+  }
+  return choices.length === 1 ? choices[0] ?? -1 : -1;
+}
+
 export async function digestText(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -69,5 +120,6 @@ export function hashField(field: Field): Promise<string> {
     field.inputType ?? '',
     field.multiple ?? false,
     (field.options ?? []).map(normalizeLabel).sort(),
+    ...(field.phonePart ? [field.phonePart] : []),
   ]));
 }

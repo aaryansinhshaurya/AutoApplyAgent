@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CircleAlert, Globe, Info, Settings, Sparkles, X } from 'lucide-react';
+import { ArrowRight, CircleAlert, Globe, Info, Settings, X } from 'lucide-react';
 import { launcherTarget } from '../../lib/launcher';
 import { FillMessage, FillReply, ProgressMessage, type Progress } from '../../lib/messages';
 import { defaultResume } from '../../lib/profile';
@@ -205,27 +205,9 @@ export default function App() {
                 <StatusIcon size={15} strokeWidth={1.5} aria-hidden="true" />{status}
               </p>}
               {liveStage === 'done' && progress && !hasError && (
-                <>
-                  <dl className="result-grid">
-                    {([
-                      ['Filled', progress.done],
-                      ['Need review', progress.needsReview ?? 0],
-                      ['Couldn’t fill', progress.failed ?? 0],
-                    ] as const).map(([label, count]) => (
-                      <div key={label} className="result-cell">
-                        <dt>{label}</dt>
-                        <dd>{count}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                  {!!progress.aiDrafts && <p className="popup-status" data-tone="draft">
-                    <Sparkles size={15} strokeWidth={1.5} aria-hidden="true" />
-                    Review {progress.aiDrafts} highlighted AI {progress.aiDrafts === 1 ? 'draft' : 'drafts'} before submitting.
-                  </p>}
-                  {progress.notice && <p className="popup-status" data-tone="warning">
-                    <Info size={15} strokeWidth={1.5} aria-hidden="true" />{progress.notice}
-                  </p>}
-                </>
+                <p className="popup-status fill-summary" data-tone="success">
+                  {progress.done} {progress.done === 1 ? 'field filled' : 'fields filled'}
+                </p>
               )}
             </section>
           </>

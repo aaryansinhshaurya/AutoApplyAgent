@@ -38,7 +38,7 @@ export default defineConfig({
     name: 'AutoApplyAgent',
     description: 'Fill job applications from a profile saved on this device.',
     minimum_chrome_version: '116',
-    permissions: ['storage', 'activeTab', 'scripting', 'unlimitedStorage', 'offscreen'],
+    permissions: ['storage', 'activeTab', 'scripting', 'unlimitedStorage', 'offscreen', 'webNavigation'],
     host_permissions: ['<all_urls>'],
     content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';" },
     icons: {

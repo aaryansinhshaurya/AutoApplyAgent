@@ -1,9 +1,8 @@
 import { detectAdapter } from '../content/adapters/registry';
 import { extractJobDescription, isOccupied, type FieldTarget } from '../content/extract';
-import { highlight } from '../content/highlight';
 import { watchCorrection } from '../content/learn';
 import { ApplyPlanReply, ContentMessage, ContextReply, ExtractReply } from '../lib/messages';
-import { MIN_FILL_CONFIDENCE, type FillResult } from '../lib/schema';
+import { MIN_FILL_CONFIDENCE, type FillResult, type Resolution } from '../lib/schema';
 
 type Listener = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
 
@@ -41,9 +40,24 @@ export default defineContentScript({
       const correctionSignal = corrections.signal;
       void (async () => {
         const results: FillResult[] = [];
-        for (const resolution of message.resolutions) {
+        const priority = ({ fieldId, profileKey }: Resolution) => {
+          if (profileKey === 'phoneType') return -2;
+          const part = targets?.get(fieldId)?.field.phonePart;
+          return part === 'country-code' || part === 'mobile-country-code' ? -1 : 0;
+        };
+        const resolutions = [...message.resolutions].sort((a, b) => priority(a) - priority(b));
+        for (const resolution of resolutions) {
           const fieldId = resolution.fieldId;
-          const target = targets?.get(fieldId);
+          let target = targets?.get(fieldId);
+          if (target?.field.phonePart && !target.control.isConnected) {
+            const previous = target.field;
+            const matches = adapter.extract(document, previous.frameId).filter(({ field }) =>
+              field.phonePart === previous.phonePart && field.type === previous.type && field.label === previous.label);
+            if (matches.length === 1 && matches[0]) {
+              target = { ...matches[0], field: { ...matches[0].field, id: fieldId } };
+              targets?.set(fieldId, target);
+            }
+          }
           if (!target?.control.isConnected) {
             results.push({ fieldId, status: 'failed', reason: 'Field changed after the scan' });
             continue;
@@ -55,15 +69,11 @@ export default defineContentScript({
 
           try {
             const result: FillResult = resolution.confidence >= MIN_FILL_CONFIDENCE && resolution.value !== null
-              ? await adapter.fill(target, resolution.value, target.field.type === 'file' ? message.resume : undefined)
-              : { fieldId, status: 'skipped', reason: 'Needs review' };
-            if (result.reason !== 'Existing answer') {
-              const state = result.status === 'ok' && resolution.source !== 'unresolved' ? resolution.source : 'review';
-              highlight(target.fileAnchor ?? target.control, state);
-            }
+              ? await adapter.fill({ ...target, profileKey: resolution.profileKey, phoneCountry: resolution.phoneCountry },
+                resolution.value, target.field.type === 'file' ? message.resume : undefined)
+              : { fieldId, status: 'skipped', reason: 'No matching answer' };
             results.push(result.status === 'ok' ? { ...result, source: resolution.source } : result);
           } catch {
-            highlight(target.control, 'review');
             results.push({ fieldId, status: 'failed', reason: 'Could not fill this field' });
           }
         }
