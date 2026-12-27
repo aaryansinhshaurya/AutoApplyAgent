@@ -1,4 +1,5 @@
 import { orchestrate } from '../background/orchestrator';
+import { showLauncher } from '../background/launcher';
 import { loadProviderSettings, providerStatus, saveProviderSettings } from '../background/providers/types';
 import { learnCorrection } from '../background/resolvers/cache';
 import { db } from '../lib/db';
@@ -8,9 +9,14 @@ import {
   ProviderMessage, ProviderReply, RunsReply,
 } from '../lib/messages';
 import { clearOutreachEditor, clearProgress, loadProgress } from '../lib/storage';
+import { LAUNCHER_PAGE, launcherTarget } from '../lib/launcher';
 
 export default defineBackground(() => {
   void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+  chrome.action.onClicked.addListener((tab) => {
+    void showLauncher(tab).catch(() => {});
+  });
 
   chrome.tabs.onRemoved.addListener((tabId) => {
     void Promise.allSettled([clearProgress(tabId), clearOutreachEditor(tabId)]);
@@ -49,10 +55,13 @@ export default defineBackground(() => {
       );
       return true;
     }
-    if (sender.url !== chrome.runtime.getURL('popup.html')) return;
+    if (sender.url?.split('?')[0] !== chrome.runtime.getURL(LAUNCHER_PAGE)) return;
+    const target = launcherTarget(sender.url);
+    if (!target) return;
     const outreach = OutreachRequest.safeParse(raw);
     if (outreach.success) {
       const message = outreach.data;
+      if (message.tabId !== target.tabId) return;
       void navigator.locks.request(`autoapply:outreach:${message.tabId}`, () => handleOutreach(message)).then(
         (result) => reply(OutreachReply.parse(result)),
         () => reply({ kind: 'error', message: 'Could not run outreach. Try again.' }),
@@ -60,7 +69,7 @@ export default defineBackground(() => {
       return true;
     }
     const parsed = FillMessage.safeParse(raw);
-    if (!parsed.success) return;
+    if (!parsed.success || parsed.data.tabId !== target.tabId) return;
     const { tabId, resumeId } = parsed.data;
 
     // A tab has one active fill run even if its popup is closed and reopened.

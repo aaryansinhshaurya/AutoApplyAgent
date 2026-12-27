@@ -99,7 +99,7 @@ export default function RunsPage() {
         {runs?.length === 0 && (
           <div className="card p-5">
             <h2 className="text-base font-semibold">No autofill runs yet</h2>
-            <p className="mt-1 text-sm text-slate-600">Open an application and click Fill this page to start a run.</p>
+            <p className="mt-1 text-sm text-slate-600">Open an application and click Auto Fill to start a run.</p>
           </div>
         )}
         {runs?.map((run) => <RunDetails key={run.id} run={run} />)}

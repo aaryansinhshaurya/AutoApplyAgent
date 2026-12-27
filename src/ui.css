@@ -142,7 +142,7 @@
     --popup-canvas: radial-gradient(ellipse 260px 190px at 4% 0%, #e6efe5, transparent), var(--popup-base);
     background: var(--popup-canvas) fixed;
   }
-  .popup-shell { width: 352px; }
+  .popup-shell { width: 100%; }
   .popup-top {
     position: sticky;
     top: 0;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CircleAlert, Globe, Info, Settings, Sparkles } from 'lucide-react';
+import { launcherTarget } from '../../lib/launcher';
 import { FillMessage, FillReply, ProgressMessage, type Progress } from '../../lib/messages';
 import { defaultResume } from '../../lib/profile';
 import { loadProfile, loadProgress } from '../../lib/storage';
@@ -12,6 +13,14 @@ const STAGE_LABELS = {
   generate: 'Drafting answers for remaining fields…',
   fill: 'Filling saved answers…',
 } as const;
+const target = launcherTarget(window.location.href);
+
+async function closeLauncher() {
+  const current = await chrome.windows.getCurrent();
+  if (current.type === 'popup' && current.id !== undefined && current.id !== target?.windowId) {
+    await chrome.windows.remove(current.id);
+  }
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<{ id: number; url: string } | null>();
@@ -25,13 +34,44 @@ export default function App() {
   const [resumeId, setResumeId] = useState('');
 
   useEffect(() => {
-    void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-      if (tab?.id === undefined || !tab.url || !/^https?:\/\//i.test(tab.url)) {
+    if (!target) {
+      setActiveTab(null);
+      return;
+    }
+    const { tabId, windowId } = target;
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
+      void chrome.tabs.get(tabId).then((tab) => {
+        if (request !== revision) return;
+        setActiveTab(tab.active && tab.windowId === windowId && tab.url && /^https?:\/\//i.test(tab.url)
+          ? { id: tabId, url: tab.url } : null);
+      }, () => {
+        if (request === revision) setActiveTab(null);
+      });
+    };
+    const activate: Parameters<typeof chrome.tabs.onActivated.addListener>[0] = (event) => {
+      if (event.windowId === windowId) refresh();
+    };
+    const update: Parameters<typeof chrome.tabs.onUpdated.addListener>[0] = (id, change) => {
+      if (id === tabId && (change.url !== undefined || change.status === 'complete')) refresh();
+    };
+    const remove = (id: number) => {
+      if (id === tabId) {
+        revision++;
         setActiveTab(null);
-        return;
       }
-      setActiveTab({ id: tab.id, url: tab.url });
-    }, () => setError('Chrome could not read the current tab.'));
+    };
+    chrome.tabs.onActivated.addListener(activate);
+    chrome.tabs.onUpdated.addListener(update);
+    chrome.tabs.onRemoved.addListener(remove);
+    refresh();
+    return () => {
+      revision++;
+      chrome.tabs.onActivated.removeListener(activate);
+      chrome.tabs.onUpdated.removeListener(update);
+      chrome.tabs.onRemoved.removeListener(remove);
+    };
   }, []);
 
   useEffect(() => {
@@ -62,7 +102,22 @@ export default function App() {
       current = false;
       chrome.runtime.onMessage.removeListener(receive);
     };
-  }, [tabId]);
+  }, [tabId, tabUrl]);
+
+  async function openSettings() {
+    if (!target) {
+      await chrome.runtime.openOptionsPage();
+      return;
+    }
+    try {
+      await chrome.sidePanel.open({ windowId: target.windowId });
+      await chrome.windows.update(target.windowId, { focused: true });
+    } catch {
+      await chrome.windows.update(target.windowId, { focused: true }).catch(() => {});
+      await chrome.runtime.openOptionsPage();
+    }
+    await closeLauncher();
+  }
 
   async function fill() {
     if (tabId === undefined || sending) return;
@@ -96,8 +151,8 @@ export default function App() {
       <header className="popup-top">
         <div className="flex items-center justify-between gap-3">
           <h1><Brand /></h1>
-          <button type="button" className="popup-settings" aria-label="Settings" title="Settings"
-            onClick={() => void chrome.runtime.openOptionsPage()}>
+          <button type="button" className="popup-settings" aria-label="Open Settings side panel" title="Settings"
+            onClick={() => void openSettings().catch(() => setError('Could not open Settings.'))}>
             <Settings size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
@@ -139,7 +194,7 @@ export default function App() {
                 onClick={() => void fill()}
                 className="primary-button mt-4 w-full"
               >
-                {sending ? 'Filling this page…' : 'Fill this page'}
+                {sending ? 'Filling…' : 'Auto Fill'}
                 {!sending && <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />}
               </button>
             </section>
