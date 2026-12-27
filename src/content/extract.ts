@@ -1,4 +1,5 @@
-import { compactText } from '../lib/normalize';
+import { MAX_JOB_DESCRIPTION_LENGTH } from '../lib/messages';
+import { compactText, normalizeLabel } from '../lib/normalize';
 import type { Field } from '../lib/schema';
 import {
   availableOptions, closestComposed, customOptions, elementsInOpenRoots, enabled, groupLabel, readLabel, visible,
@@ -14,6 +15,16 @@ export type FieldTarget = {
 const MAX_FIELDS_PER_FRAME = 250;
 const TEXT_INPUTS = new Set(['text', 'email', 'tel', 'url', 'number', 'date', 'month']);
 const CONTROLS = 'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"]';
+const DESCRIPTION_BLOCKS = [
+  '[itemprop="description"]',
+  '[data-testid*="job-description" i]',
+  '[data-job-description]',
+  '[id*="job-description" i]',
+  '[class*="job-description" i]',
+  '[class*="job__description" i]',
+  'main article',
+].join(', ');
+const DESCRIPTION_HEADINGS = /^(?:about (?:the|this) (?:job|role|position)|job description|role overview|what you will do|what you ll do|responsibilities|qualifications|requirements)$/;
 
 function typeOf(control: HTMLElement): Field['type'] | undefined {
   if (control instanceof HTMLSelectElement) return 'select';
@@ -142,4 +153,30 @@ export function extractFields(doc: Document, frameId: number, adapter: string): 
     if (targets.length >= MAX_FIELDS_PER_FRAME) break;
   }
   return targets;
+}
+
+export function extractJobDescription(doc: Document): string {
+  const title = Array.from(doc.querySelectorAll('h1')).find(visible)?.innerText ?? '';
+  const descriptions = elementsInOpenRoots(doc, DESCRIPTION_BLOCKS)
+    .filter((node): node is HTMLElement => node instanceof HTMLElement &&
+      visible(node) && !node.querySelector('form, input, textarea, select'))
+    .map((node) => compactText(node.innerText))
+    .filter((text) => text.length >= 100);
+
+  if (!descriptions.length) {
+    const headings = doc.querySelectorAll<HTMLElement>('h2, h3, h4, [role="heading"]');
+    for (const heading of headings) {
+      if (!visible(heading) || !DESCRIPTION_HEADINGS.test(normalizeLabel(heading.innerText))) continue;
+      let description = heading.innerText;
+      for (let block = heading.nextElementSibling; block; block = block.nextElementSibling) {
+        if (block.matches('h1, h2, h3, h4, [role="heading"], form') ||
+            block.querySelector('h1, h2, h3, h4, [role="heading"], form, input, textarea, select')) break;
+        if (block instanceof HTMLElement && visible(block)) description += ' ' + block.innerText;
+        if (description.length >= MAX_JOB_DESCRIPTION_LENGTH) break;
+      }
+      const text = compactText(description);
+      if (text.length >= 100) descriptions.push(text);
+    }
+  }
+  return compactText([title, ...new Set(descriptions)].join(' ')).slice(0, MAX_JOB_DESCRIPTION_LENGTH);
 }

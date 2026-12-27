@@ -62,11 +62,88 @@ export const ResumeFileSchema = z.object({
 });
 export type ResumeFile = z.infer<typeof ResumeFileSchema>;
 
+// Defaults are eligible for free-tier use with a free-tier account.
+export const DEFAULT_MODELS = {
+  gemini: 'gemini-3.1-flash-lite',
+  ollama: 'qwen3:4b',
+  groq: 'openai/gpt-oss-20b',
+  openrouter: 'openrouter/free',
+  nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+  cloudflare: '@cf/ibm-granite/granite-4.0-h-micro',
+} as const;
+export const PROVIDER_ORDER = ['gemini', 'ollama', 'groq', 'openrouter', 'nvidia', 'cloudflare'] as const;
+export type ProviderId = (typeof PROVIDER_ORDER)[number];
+export type CloudProviderId = Exclude<ProviderId, 'ollama'>;
+export const PROVIDER_LABELS: Record<ProviderId, string> = {
+  gemini: 'Gemini',
+  ollama: 'Ollama',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+  nvidia: 'NVIDIA NIM',
+  cloudflare: 'Cloudflare Workers AI',
+};
+
+const ModelName = z.string().trim().min(1).max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/);
+const ApiKey = z.string().trim().min(1).max(512).regex(/^[!-~]+$/);
+export const OpenRouterModelSchema = ModelName.refine(
+  (model) => model === DEFAULT_MODELS.openrouter || model.endsWith(':free'),
+  'Use openrouter/free or a model ID ending in :free.',
+);
+
+const LocalProviderSchema = z.object({ enabled: z.boolean(), model: ModelName });
+const CloudProviderSchema = LocalProviderSchema.extend({ apiKey: ApiKey.optional() });
+const OpenRouterProviderSchema = CloudProviderSchema.extend({ model: OpenRouterModelSchema });
+const CloudflareProviderSchema = CloudProviderSchema.extend({
+  model: z.string().trim().max(128).regex(/^@cf\/[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/),
+  accountId: z.string().trim().regex(/^(?:[a-fA-F0-9]{32})?$/),
+});
+
+export const ProviderSettingsSchema = z.object({
+  gemini: CloudProviderSchema,
+  ollama: LocalProviderSchema,
+  groq: CloudProviderSchema,
+  // Older settings contain only Gemini, Ollama, and Groq.
+  openrouter: OpenRouterProviderSchema.default({ enabled: false, model: DEFAULT_MODELS.openrouter }),
+  nvidia: CloudProviderSchema.default({ enabled: false, model: DEFAULT_MODELS.nvidia }),
+  cloudflare: CloudflareProviderSchema.default({ enabled: false, model: DEFAULT_MODELS.cloudflare, accountId: '' }),
+});
+export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>;
+export const DEFAULT_PROVIDER_SETTINGS: ProviderSettings = {
+  gemini: { enabled: true, model: DEFAULT_MODELS.gemini },
+  ollama: { enabled: false, model: DEFAULT_MODELS.ollama },
+  groq: { enabled: false, model: DEFAULT_MODELS.groq },
+  openrouter: { enabled: false, model: DEFAULT_MODELS.openrouter },
+  nvidia: { enabled: false, model: DEFAULT_MODELS.nvidia },
+  cloudflare: { enabled: false, model: DEFAULT_MODELS.cloudflare, accountId: '' },
+};
+
+// Blank or omitted input keeps the current key. An explicit null removes it.
+const CloudUpdateSchema = CloudProviderSchema.extend({ apiKey: ApiKey.nullable().optional() });
+export const ProviderUpdateSchema = ProviderSettingsSchema.extend({
+  gemini: CloudUpdateSchema,
+  groq: CloudUpdateSchema,
+  openrouter: OpenRouterProviderSchema.extend({ apiKey: ApiKey.nullable().optional() }),
+  nvidia: CloudUpdateSchema,
+  cloudflare: CloudflareProviderSchema.extend({ apiKey: ApiKey.nullable().optional() }),
+});
+export type ProviderUpdate = z.infer<typeof ProviderUpdateSchema>;
+
+const CloudStatusSchema = CloudProviderSchema.omit({ apiKey: true }).extend({ hasKey: z.boolean() });
+export const ProviderStatusSchema = ProviderSettingsSchema.extend({
+  gemini: CloudStatusSchema,
+  groq: CloudStatusSchema,
+  openrouter: OpenRouterProviderSchema.omit({ apiKey: true }).extend({ hasKey: z.boolean() }),
+  nvidia: CloudStatusSchema,
+  cloudflare: CloudflareProviderSchema.omit({ apiKey: true }).extend({ hasKey: z.boolean() }),
+});
+export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
+
 export const ProfileSchema = z.object({
   details: z.partialRecord(z.enum(PROFILE_FIELDS.map(({ key }) => key as ProfileKey)), z.string().trim()),
   answers: z.array(z.object({ label: z.string().trim().min(1), answer: z.string().trim().min(1) })),
   resumeText: z.string(),
+  projectsText: z.string().default(''),
   resumeFile: ResumeFileSchema.optional(),
 });
 export type Profile = z.infer<typeof ProfileSchema>;
-export const EMPTY_PROFILE: Profile = { details: {}, answers: [], resumeText: '' };
+export const EMPTY_PROFILE: Profile = { details: {}, answers: [], resumeText: '', projectsText: '' };

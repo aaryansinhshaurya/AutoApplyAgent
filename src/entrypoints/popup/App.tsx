@@ -5,6 +5,7 @@ import { loadProgress } from '../../lib/storage';
 const STAGE_LABELS = {
   extract: 'Reading visible fields…',
   resolve: 'Matching fields to your profile…',
+  generate: 'Drafting answers for remaining fields…',
   fill: 'Filling saved answers…',
 } as const;
 
@@ -62,7 +63,7 @@ export default function App() {
 
   const liveStage = progress?.stage;
   const status = error || progress?.error || (
-    liveStage === 'extract' || liveStage === 'resolve' || liveStage === 'fill'
+    liveStage === 'extract' || liveStage === 'resolve' || liveStage === 'fill' || liveStage === 'generate'
       ? STAGE_LABELS[liveStage] : ''
   );
 
@@ -101,18 +102,26 @@ export default function App() {
           </p>
         )}
         {liveStage === 'done' && progress && !progress.error && (
-          <dl className="mt-3 grid grid-cols-3 gap-2 text-center text-xs text-slate-600">
-            {([
-              ['Filled', progress.done],
-              ['Need review', progress.needsReview ?? 0],
-              ['Couldn’t fill', progress.failed ?? 0],
-            ] as const).map(([label, count]) => (
-              <div key={label} className="card px-1 py-2">
-                <dt>{label}</dt>
-                <dd className="mt-1 text-base font-semibold text-slate-900">{count}</dd>
-              </div>
-            ))}
-          </dl>
+          <>
+            <dl className="mt-3 grid grid-cols-3 gap-2 text-center text-xs text-slate-600">
+              {([
+                ['Filled', progress.done],
+                ['Need review', progress.needsReview ?? 0],
+                ['Couldn’t fill', progress.failed ?? 0],
+              ] as const).map(([label, count]) => (
+                <div key={label} className="card px-1 py-2">
+                  <dt>{label}</dt>
+                  <dd className="mt-1 text-base font-semibold text-slate-900">{count}</dd>
+                </div>
+              ))}
+            </dl>
+            {!!progress.aiDrafts && (
+              <p className="mt-3 text-sm text-violet-800">
+                Review {progress.aiDrafts} highlighted AI {progress.aiDrafts === 1 ? 'draft' : 'drafts'} before submitting.
+              </p>
+            )}
+            {progress.notice && <p className="mt-3 text-sm text-slate-700">{progress.notice}</p>}
+          </>
         )}
       </section>
     </main>

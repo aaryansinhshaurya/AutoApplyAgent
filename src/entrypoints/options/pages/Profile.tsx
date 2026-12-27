@@ -175,6 +175,22 @@ export default function ProfilePage() {
                 }}
               />
             </label>
+            <label className="field-label mt-4">
+              Project notes
+              <textarea
+                rows={5}
+                className="field-input"
+                value={profile.projectsText}
+                placeholder="What you built, your role, what you learned, and the outcome"
+                onChange={(event) => {
+                  setStatus('');
+                  setProfile((current) => ({ ...current, projectsText: event.target.value }));
+                }}
+              />
+            </label>
+            <p className="mt-2 text-sm text-slate-600">
+              AI uses your resume text and project notes to draft answers about your experience.
+            </p>
           </section>
 
           <section className="card p-5">

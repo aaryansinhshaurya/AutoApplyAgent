@@ -1,7 +1,7 @@
 import { detectAdapter } from '../content/adapters/registry';
-import { isOccupied, type FieldTarget } from '../content/extract';
+import { extractJobDescription, isOccupied, type FieldTarget } from '../content/extract';
 import { highlight } from '../content/highlight';
-import { ApplyPlanReply, ContentMessage, ExtractReply } from '../lib/messages';
+import { ApplyPlanReply, ContentMessage, ContextReply, ExtractReply } from '../lib/messages';
 import { MIN_FILL_CONFIDENCE, type FillResult } from '../lib/schema';
 
 type Listener = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
@@ -27,6 +27,11 @@ export default defineContentScript({
         return;
       }
 
+      if (message.type === 'EXTRACT_CONTEXT') {
+        reply(ContextReply.parse(scan?.runId === message.runId ? extractJobDescription(document) : ''));
+        return;
+      }
+
       const targets = scan?.runId === message.runId ? scan.targets : undefined;
       scan = undefined;
       void (async () => {
@@ -48,7 +53,8 @@ export default defineContentScript({
               ? await adapter.fill(target, resolution.value, target.field.type === 'file' ? message.resume : undefined)
               : { fieldId, status: 'skipped', reason: 'Needs review' };
             if (result.reason !== 'Existing answer') {
-              highlight(target.control, result.status === 'ok' ? 'filled' : 'review');
+              const state = result.status === 'ok' ? (resolution.source === 'llm' ? 'ai-draft' : 'filled') : 'review';
+              highlight(target.control, state);
             }
             results.push(result);
           } catch {

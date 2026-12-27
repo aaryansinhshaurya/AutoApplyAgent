@@ -1,9 +1,11 @@
 import {
-  ApplyPlanMessage, ApplyPlanReply, ExtractMessage, ExtractReply, type Progress,
+  ApplyPlanMessage, ApplyPlanReply, ContextMessage, ContextReply, ExtractMessage, ExtractReply, type Progress,
 } from '../lib/messages';
 import type { Field, FillResult, Resolution } from '../lib/schema';
 import { loadProfile, publishProgress } from '../lib/storage';
 import { resolveFields } from './resolvers';
+import { configuredProviders, getLLMCandidates, resolveWithLLM } from './resolvers/llm';
+import { loadProviderSettings } from './providers/types';
 
 const CONTENT_SCRIPT = 'content-scripts/content.js';
 
@@ -36,6 +38,17 @@ function indexPlan(plan: Resolution[]): Map<number, Resolution[]> {
   return byFrame;
 }
 
+async function readJobDescription(tabId: number, runId: string, frames: FrameTarget[], candidates: Field[]): Promise<string> {
+  const frameIds = new Set(candidates.map(({ frameId }) => frameId));
+  frameIds.add(0);
+  const message = ContextMessage.parse({ type: 'EXTRACT_CONTEXT', runId });
+  const responses = await Promise.allSettled(frames.filter(({ frameId }) => frameIds.has(frameId)).map(async (frame) =>
+    ContextReply.parse(await chrome.tabs.sendMessage(tabId, message, frameAddress(frame))),
+  ));
+  return responses.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
+    .sort((left, right) => right.length - left.length)[0] ?? '';
+}
+
 export async function orchestrate(tabId: number, runId: string): Promise<void> {
   const progress = (stage: Progress['stage'], data: Partial<Progress> = {}) =>
     publishProgress({ type: 'PROGRESS', tabId, runId, stage, done: 0, total: 0, ...data });
@@ -47,7 +60,8 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
       await progress('error', { error: 'Open a job application page in Chrome.' });
       return;
     }
-    if (!Object.values(profile.details).some(Boolean) && !profile.answers.length && !profile.resumeFile) {
+    if (!Object.values(profile.details).some(Boolean) && !profile.answers.length && !profile.resumeFile &&
+        !profile.resumeText.trim() && !profile.projectsText.trim()) {
       await progress('error', { error: 'Save your details in Profile before filling a form.' });
       return;
     }
@@ -73,7 +87,34 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
     }
 
     await progress('resolve', { total: fields.length });
-    const plan = indexPlan(resolveFields(fields, profile));
+    let resolutions = resolveFields(fields, profile);
+    const candidates = getLLMCandidates(fields, resolutions);
+    let notice: string | undefined;
+    if (candidates.length) {
+      const settings = await loadProviderSettings().catch(() => undefined);
+      const providers = settings ? configuredProviders(settings) : [];
+      if (providers.length) {
+        await progress('generate', { total: candidates.length });
+        const jobDescription = await readJobDescription(tabId, runId, frames, candidates);
+        const ai = await resolveWithLLM(candidates, profile, jobDescription, providers).catch(() => ({
+          resolutions: [],
+          notice: 'AI drafting was unavailable. Review the remaining fields.',
+        }));
+        const drafted = new Map(ai.resolutions.map((resolution) => [resolution.fieldId, resolution]));
+        resolutions = resolutions.map((resolution) => drafted.get(resolution.fieldId) ?? resolution);
+        notice = ai.notice;
+      } else if (!settings) {
+        notice = 'Could not load AI provider settings. Review them in Options.';
+      } else {
+        notice = 'Enable an AI provider in Options to draft answers for remaining fields.';
+      }
+    }
+    if ((await chrome.tabs.get(tabId)).url !== tab.url) {
+      await progress('error', { error: 'The tab changed during autofill. Click Fill on the current application.' });
+      return;
+    }
+    const plan = indexPlan(resolutions);
+    const draftIds = new Set(resolutions.filter(({ source }) => source === 'llm').map(({ fieldId }) => fieldId));
     const resumeFields = new Set(fields.filter((field) => field.type === 'file').map((field) => field.id));
 
     await progress('fill', { total: fields.length });
@@ -99,6 +140,8 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
       total: fields.length,
       needsReview: results.filter((result) => result.reason === 'Needs review').length,
       failed: results.filter((result) => result.status === 'failed').length,
+      aiDrafts: results.filter((result) => result.status === 'ok' && draftIds.has(result.fieldId)).length,
+      notice,
     });
   } catch {
     await progress('error', { error: 'AutoApplyAgent could not read your profile or fill this page.' });
