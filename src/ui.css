@@ -334,17 +334,23 @@
     content: "";
   }
 
-  .settings-more {
-    display: grid;
+  .settings-controls {
+    display: flex;
     grid-area: more;
+    gap: 5px;
+  }
+  .settings-more,
+  .settings-close {
+    display: grid;
     width: 32px;
     height: 32px;
     place-items: center;
     border: 1px solid #ffffff28;
     border-radius: 50%;
     color: #f0f7f1;
-    anchor-name: --settings-more;
   }
+  .settings-more { anchor-name: --settings-more; }
+  .settings-close:hover,
   .settings-more:is(:hover, [data-active="true"]),
   .settings-header:has(.settings-more-menu:popover-open) .settings-more { background: #ffffff20; }
 
@@ -378,6 +384,7 @@
     color: var(--moss-700);
   }
   .settings-more-menu button:focus-visible { outline-offset: -2px; }
+  .settings-dock .app-shell { width: calc(100% - 20px); padding-top: 10px; }
 
   .settings-page {
     width: 100%;

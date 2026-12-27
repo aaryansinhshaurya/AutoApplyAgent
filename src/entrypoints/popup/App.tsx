@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, CircleAlert, Globe, Info, Settings, Sparkles } from 'lucide-react';
+import { ArrowRight, CircleAlert, Globe, Info, Settings, Sparkles, X } from 'lucide-react';
 import { launcherTarget } from '../../lib/launcher';
 import { FillMessage, FillReply, ProgressMessage, type Progress } from '../../lib/messages';
 import { defaultResume } from '../../lib/profile';
@@ -16,10 +16,7 @@ const STAGE_LABELS = {
 const target = launcherTarget(window.location.href);
 
 async function closeLauncher() {
-  const current = await chrome.windows.getCurrent();
-  if (current.type === 'popup' && current.id !== undefined && current.id !== target?.windowId) {
-    await chrome.windows.remove(current.id);
-  }
+  await chrome.runtime.sendMessage({ type: 'CLOSE_OVERLAY' });
 }
 
 export default function App() {
@@ -32,6 +29,14 @@ export default function App() {
   const [error, setError] = useState('');
   const [resumeChoices, setResumeChoices] = useState<{ id: string; name: string }[]>([]);
   const [resumeId, setResumeId] = useState('');
+
+  useEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) void closeLauncher().catch(() => {});
+    };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, []);
 
   useEffect(() => {
     if (!target) {
@@ -105,18 +110,8 @@ export default function App() {
   }, [tabId, tabUrl]);
 
   async function openSettings() {
-    if (!target) {
-      await chrome.runtime.openOptionsPage();
-      return;
-    }
-    try {
-      await chrome.sidePanel.open({ windowId: target.windowId });
-      await chrome.windows.update(target.windowId, { focused: true });
-    } catch {
-      await chrome.windows.update(target.windowId, { focused: true }).catch(() => {});
-      await chrome.runtime.openOptionsPage();
-    }
-    await closeLauncher();
+    const opened = await chrome.runtime.sendMessage({ type: 'OPEN_OVERLAY_SETTINGS' });
+    if (opened !== true) setError('Could not open Settings. Try again.');
   }
 
   async function fill() {
@@ -151,10 +146,16 @@ export default function App() {
       <header className="popup-top">
         <div className="flex items-center justify-between gap-3">
           <h1><Brand /></h1>
-          <button type="button" className="popup-settings" aria-label="Open Settings side panel" title="Settings"
-            onClick={() => void openSettings().catch(() => setError('Could not open Settings.'))}>
-            <Settings size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button type="button" className="popup-settings" aria-label="Open Settings on the right" title="Settings"
+              onClick={() => void openSettings().catch(() => setError('Could not open Settings.'))}>
+              <Settings size={17} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+            <button type="button" className="popup-settings" aria-label="Close launcher" title="Close"
+              onClick={() => void closeLauncher().catch(() => {})}>
+              <X size={17} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <nav className="popup-nav" aria-label="Extension mode">
           <button type="button" aria-pressed={mode === 'autofill'} onClick={() => setMode('autofill')}>Autofill</button>
