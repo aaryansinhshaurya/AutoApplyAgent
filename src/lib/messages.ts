@@ -26,7 +26,9 @@ export const ApplyPlanMessage = z.object({
 export const ApplyPlanReply = z.array(FillResultSchema);
 export const ContentMessage = z.discriminatedUnion('type', [ExtractMessage, ContextMessage, ApplyPlanMessage]);
 
-export const FillMessage = z.object({ type: z.literal('FILL'), tabId: z.number().int().nonnegative() });
+export const FillMessage = z.object({
+  type: z.literal('FILL'), tabId: z.number().int().nonnegative(), resumeId: z.uuid().optional(),
+});
 export const FillReply = z.object({ runId: z.string() });
 
 export const MAX_EMBED_BATCH = 96;

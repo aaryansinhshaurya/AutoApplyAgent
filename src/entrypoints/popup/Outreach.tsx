@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { OutreachReply } from '../../lib/messages';
 import { outreachBodyLimit, outreachSite } from '../../lib/outreach';
-import { RESUME_ATTACHMENT_ID, type OutreachEditor, type OutreachSettings } from '../../lib/schema';
+import { defaultResume, resumeAttachmentId } from '../../lib/profile';
+import { MAX_OUTREACH_FILES, RESUME_ATTACHMENT_ID, type OutreachEditor, type OutreachSettings } from '../../lib/schema';
 import { loadOutreachEditor, loadOutreachSettings, loadProfile, saveOutreachEditor } from '../../lib/storage';
 
 type AttachmentChoice = { id: string; name: string };
@@ -22,14 +23,18 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
     void Promise.all([loadOutreachSettings(), loadProfile(), loadOutreachEditor(tabId)]).then(([stored, profile, previous]) => {
       if (!current) return;
       setSettings(stored);
+      const resume = defaultResume(profile);
+      const defaultAttachment = resume?.file ? resumeAttachmentId(resume.id) : undefined;
       const availableFiles = [
-        ...(profile.resumeFile ? [{ id: RESUME_ATTACHMENT_ID, name: profile.resumeFile.name }] : []),
+        ...profile.resumes.flatMap(({ id, name, file }) => file ? [{ id: resumeAttachmentId(id), name: `${name} · ${file.name}` }] : []),
         ...stored.files.map(({ id, file }) => ({ id, name: file.name })),
       ];
       setFiles(availableFiles);
       const availableIds = new Set(availableFiles.map(({ id }) => id));
       setView(previous?.body.trim() ? 'draft' : 'setup');
-      setEditor(previous ? { ...previous, attachments: previous.attachments.filter((id) => availableIds.has(id)) } : {
+      setEditor(previous ? { ...previous, attachments: previous.attachments
+        .map((id) => id === RESUME_ATTACHMENT_ID ? defaultAttachment ?? id : id)
+        .filter((id) => availableIds.has(id)) } : {
         channel: site === 'linkedin' ? 'linkedin' : 'email',
         linkedInMode: 'message',
         recipient: { name: '' },
@@ -40,7 +45,7 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
         bcc: '',
         subject: '',
         body: '',
-        attachments: stored.attachResume && profile.resumeFile ? [RESUME_ATTACHMENT_ID] : [],
+        attachments: stored.attachResume && defaultAttachment ? [defaultAttachment] : [],
       });
     }).catch(() => {
       if (current) setFeedback({ text: 'Could not load outreach settings.', error: true });
@@ -256,6 +261,7 @@ export default function OutreachPanel({ tabId, tabUrl }: { tabId: number | undef
             {files.map((file) => (
               <label key={file.id} className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" className="accent-teal-800" checked={editor.attachments.includes(file.id)}
+                  disabled={!editor.attachments.includes(file.id) && editor.attachments.length >= MAX_OUTREACH_FILES + 1}
                   onChange={(event) => update({ attachments: event.target.checked ? [...editor.attachments, file.id]
                     : editor.attachments.filter((id) => id !== file.id) })} />
                 <span className="break-all">{file.name}</span>

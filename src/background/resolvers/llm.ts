@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { matchingIndex, normalizeLabel } from '../../lib/normalize';
 import { PROFILE_FIELDS } from '../../lib/profile-keys';
+import { resumeEvidence } from '../../lib/profile';
 import {
   type Field, type LLMStats, type Profile, type Resolution,
 } from '../../lib/schema';
@@ -8,7 +9,7 @@ import { completeWithProviders } from '../providers/complete';
 import type { LLMProvider } from '../providers/types';
 import { chunkSource, type Chunk } from '../rag/chunk';
 import { createRetriever } from '../rag/retrieve';
-import { isLocalProfileField, isManualProfileField } from './rules';
+import { isLocalProfileField, isManualProfileField, profileValue } from './rules';
 
 // Cap shared applicant evidence and individual prompt fields to keep a page in one batch.
 const MAX_EVIDENCE_CHARACTERS = 7500;
@@ -38,7 +39,7 @@ export function getLLMCandidates(fields: Field[], plan: Resolution[]): Field[] {
 function relevantFacts(field: Field, profile: Profile): Fact[] {
   const facts: Fact[] = [
     ...PROFILE_FIELDS.flatMap(({ key, label, aliases, localOnly, manualOnly }) => {
-      const value = profile.details[key];
+      const value = profileValue(profile, key);
       return value && !localOnly && !manualOnly ? [{ label, value, aliases: [label, ...aliases].join(' ') }] : [];
     }),
     ...profile.answers.filter(({ label }) => !MANUAL_FIELDS.test(normalizeLabel(label)))
@@ -57,7 +58,7 @@ function relevantFacts(field: Field, profile: Profile): Fact[] {
 }
 
 async function promptFor(fields: Field[], profile: Profile, jobDescription: string) {
-  const chunks = [...chunkSource('resume', profile.resumeText), ...chunkSource('projects', profile.projectsText)];
+  const chunks = [...chunkSource('resume', resumeEvidence(profile)), ...chunkSource('projects', profile.projectsText)];
   const questionsForRetrieval = fields.filter((field) => !FACT_ONLY.test(normalizeLabel(field.label)))
     .map((field) => field.label.slice(0, MAX_LABEL_CHARACTERS));
   const retrieve = await createRetriever(chunks, questionsForRetrieval, jobDescription);

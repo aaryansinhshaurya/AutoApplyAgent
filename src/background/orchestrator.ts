@@ -2,6 +2,7 @@ import {
   ApplyPlanMessage, ApplyPlanReply, ContextMessage, ContextReply, ExtractMessage, ExtractReply, type Progress,
 } from '../lib/messages';
 import { writeTrace } from '../lib/db';
+import { defaultResume } from '../lib/profile';
 import type { Field, FillResult, Resolution, Trace } from '../lib/schema';
 import { loadProfile, publishProgress } from '../lib/storage';
 import { resolveFields } from './resolvers';
@@ -52,7 +53,7 @@ async function readJobDescription(tabId: number, runId: string, frames: FrameTar
     .sort((left, right) => right.length - left.length)[0] ?? '';
 }
 
-export async function orchestrate(tabId: number, runId: string): Promise<void> {
+export async function orchestrate(tabId: number, runId: string, resumeId?: string): Promise<void> {
   const trace: Trace = {
     id: runId,
     tabId,
@@ -73,14 +74,21 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
 
   try {
     await progress('extract');
-    const [profile, tab] = await Promise.all([loadProfile(), chrome.tabs.get(tabId)]);
+    const [savedProfile, tab] = await Promise.all([loadProfile(), chrome.tabs.get(tabId)]);
     if (!tab.url || !/^https?:\/\//i.test(tab.url)) {
       await progress('error', { error: 'Open a job application page in Chrome.' });
       return;
     }
     trace.url = traceUrl(tab.url);
-    if (!Object.values(profile.details).some(Boolean) && !profile.answers.length && !profile.resumeFile &&
-        !profile.resumeText.trim() && !profile.projectsText.trim()) {
+    if (resumeId && !savedProfile.resumes.some(({ id }) => id === resumeId)) {
+      await progress('error', { error: 'The selected resume was removed. Reopen AutoApplyAgent and choose another resume.' });
+      return;
+    }
+    const profile = resumeId ? { ...savedProfile, defaultResumeId: resumeId } : savedProfile;
+    const resume = defaultResume(profile);
+    if (!Object.values(profile.details).some(Boolean) && !profile.answers.length && !profile.education.length &&
+        !profile.workHistory.length && !profile.workModes?.length && !profile.relocation &&
+        !resume?.file && !resume?.text.trim() && !resume?.url && !profile.projectsText.trim()) {
       await progress('error', { error: 'Save your details in Profile before filling a form.' });
       return;
     }
@@ -156,7 +164,7 @@ export async function orchestrate(tabId: number, runId: string): Promise<void> {
           type: 'APPLY_PLAN',
           runId,
           resolutions,
-          resume: includeResume ? profile.resumeFile : undefined,
+          resume: includeResume ? resume?.file : undefined,
         });
         return ApplyPlanReply.parse(await chrome.tabs.sendMessage(tabId, message, frameAddress(frame)));
       } catch {

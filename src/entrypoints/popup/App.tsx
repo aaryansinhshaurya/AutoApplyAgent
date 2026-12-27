@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CircleAlert, Globe, Info, Settings, Sparkles } from 'lucide-react';
 import { FillMessage, FillReply, ProgressMessage, type Progress } from '../../lib/messages';
-import { loadProgress } from '../../lib/storage';
+import { defaultResume } from '../../lib/profile';
+import { loadProfile, loadProgress } from '../../lib/storage';
 import Brand from '../../ui/Brand';
 import OutreachPanel from './Outreach';
 
@@ -20,6 +21,8 @@ export default function App() {
   const [progress, setProgress] = useState<Progress>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [resumeChoices, setResumeChoices] = useState<{ id: string; name: string }[]>([]);
+  const [resumeId, setResumeId] = useState('');
 
   useEffect(() => {
     void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
@@ -29,6 +32,16 @@ export default function App() {
       }
       setActiveTab({ id: tab.id, url: tab.url });
     }, () => setError('Chrome could not read the current tab.'));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadProfile().then((profile) => {
+      if (!active) return;
+      setResumeChoices(profile.resumes.map(({ id, name }) => ({ id, name })));
+      setResumeId(defaultResume(profile)?.id ?? '');
+    }).catch(() => {});
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -57,7 +70,9 @@ export default function App() {
     setError('');
     setProgress(undefined);
     try {
-      const raw: unknown = await chrome.runtime.sendMessage(FillMessage.parse({ type: 'FILL', tabId }));
+      const raw: unknown = await chrome.runtime.sendMessage(
+        FillMessage.parse({ type: 'FILL', tabId, resumeId: resumeChoices.length > 1 ? resumeId : undefined }),
+      );
       FillReply.parse(raw);
       setProgress(await loadProgress(tabId));
     } catch {
@@ -112,6 +127,12 @@ export default function App() {
                   )}
                 </p>
               )}
+              {hostname && resumeChoices.length > 1 && <label className="field-label mt-3">
+                Resume
+                <select className="field-input" value={resumeId} disabled={sending} onChange={(event) => setResumeId(event.target.value)}>
+                  {resumeChoices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>}
               <button
                 type="button"
                 disabled={tabId === undefined || sending}

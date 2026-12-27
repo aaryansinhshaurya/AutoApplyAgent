@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { resumeEvidence } from '../../lib/profile';
 import { outreachBodyLimit } from '../../lib/outreach';
 import {
   DraftSchema, OutreachEditorSchema, type Draft, type OutreachEditor, type OutreachSettings, type Profile,
@@ -63,7 +64,7 @@ export async function generateOutreach(
     body: z.string().trim().min(1).max(bodyLimit).nullable(),
   });
 
-  const chunks = [...chunkSource('resume', profile.resumeText), ...chunkSource('projects', profile.projectsText)];
+  const chunks = [...chunkSource('resume', resumeEvidence(profile)), ...chunkSource('projects', profile.projectsText)];
   const { name, title, company, about } = editor.recipient;
   const context = [title, company, about].filter(Boolean).join(' ');
   const retrieve = await createRetriever(chunks, [goal], context);

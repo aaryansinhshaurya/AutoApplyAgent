@@ -1,11 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import { useRef, useState } from 'react';
-import { Database, Ellipsis, History, MessageSquare, Sparkles, UserRound } from 'lucide-react';
+import { Database, Ellipsis, History, MessageSquare, Puzzle, Sparkles, UserRound } from 'lucide-react';
 import ProfilePage from './pages/Profile';
 import ProviderPage from './pages/Provider';
 import RunsPage from './pages/Runs';
 import CachePage from './pages/Cache';
 import OutreachPage from './pages/Outreach';
+import ExtensionPage from './pages/Extension';
 import Brand from '../../ui/Brand';
 import '../../ui.css';
 
@@ -15,6 +16,7 @@ const primaryPages = {
   outreach: { label: 'Outreach', Icon: MessageSquare },
 };
 const morePages = {
+  extension: { label: 'Extension', Icon: Puzzle },
   runs: { label: 'Runs', Icon: History },
   cache: { label: 'Cache', Icon: Database },
 };
@@ -67,6 +69,7 @@ function Options() {
         <div hidden={page !== 'outreach'}><OutreachPage /></div>
         {page === 'runs' && <RunsPage />}
         {page === 'cache' && <CachePage />}
+        {page === 'extension' && <ExtensionPage />}
       </div>
     </div>
   );

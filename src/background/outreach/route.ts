@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { OutreachReply, PageOutreachRequest, type OutreachRequest, type OutreachResult } from '../../lib/messages';
 import { outreachSite } from '../../lib/outreach';
+import { defaultResume, resumeAttachmentId } from '../../lib/profile';
 import { RESUME_ATTACHMENT_ID, type ResumeFile } from '../../lib/schema';
 import { loadOutreachSettings, loadProfile, saveOutreachEditor } from '../../lib/storage';
 import { generateOutreach, prepareDraft } from './draft';
@@ -45,7 +46,11 @@ export async function handleOutreach(request: z.infer<typeof OutreachRequest>): 
     const [settings, profile] = await Promise.all([loadOutreachSettings(), loadProfile()]);
     const draft = prepareDraft(request.editor, settings);
     const availableFiles = new Map(settings.files.map(({ id, file }) => [id, file]));
-    if (profile.resumeFile) availableFiles.set(RESUME_ATTACHMENT_ID, profile.resumeFile);
+    for (const resume of profile.resumes) {
+      if (resume.file) availableFiles.set(resumeAttachmentId(resume.id), resume.file);
+    }
+    const defaultFile = defaultResume(profile)?.file;
+    if (defaultFile) availableFiles.set(RESUME_ATTACHMENT_ID, defaultFile);
     const files: ResumeFile[] = [];
     for (const ref of new Set(draft.attachments)) {
       const file = availableFiles.get(ref);

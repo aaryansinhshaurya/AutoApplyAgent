@@ -1,4 +1,5 @@
 import { ProgressMessage, type Progress } from './messages';
+import { migrateProfile } from './profile';
 import {
   DEFAULT_OUTREACH_SETTINGS, EMPTY_PROFILE, OutreachEditorSchema, OutreachSettingsSchema, ProfileSchema,
   type OutreachEditor, type OutreachSettings, type Profile,
@@ -9,7 +10,7 @@ const progressKey = (tabId: number) => `fill-progress:${tabId}`;
 
 export async function loadProfile(): Promise<Profile> {
   const stored = (await chrome.storage.local.get(PROFILE_STORAGE_KEY))[PROFILE_STORAGE_KEY];
-  return stored === undefined ? EMPTY_PROFILE : ProfileSchema.parse(stored);
+  return stored === undefined ? EMPTY_PROFILE : migrateProfile(ProfileSchema.parse(stored));
 }
 
 export async function saveProfile(profile: Profile): Promise<void> {

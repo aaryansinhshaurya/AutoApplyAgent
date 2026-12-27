@@ -228,12 +228,56 @@ export const ProviderStatusSchema = ProviderSettingsSchema.extend({
 });
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;
 
+const MonthValue = z.string().regex(/^(?:\d{4}-(?:0[1-9]|1[0-2]))?$/);
+const HistoryDates = {
+  start: MonthValue,
+  end: MonthValue,
+};
+const EducationSchema = z.object({
+  id: z.uuid(),
+  college: z.string().trim(),
+  course: z.string().trim(),
+  degree: z.string().trim(),
+  specialization: z.string().trim(),
+  location: z.string().trim(),
+  ...HistoryDates,
+});
+const WorkRoleSchema = z.object({
+  id: z.uuid(),
+  title: z.string().trim(),
+  employer: z.string().trim(),
+  employmentType: z.string().trim(),
+  location: z.string().trim(),
+  salary: z.string().trim(),
+  description: z.string().trim(),
+  current: z.boolean(),
+  ...HistoryDates,
+});
+const ProfileResumeSchema = z.object({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(120),
+  url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
+  text: z.string(),
+  file: ResumeFileSchema.optional(),
+});
+export const WorkModeSchema = z.enum(['Remote', 'Hybrid', 'On-site']);
+export type Education = z.infer<typeof EducationSchema>;
+export type WorkRole = z.infer<typeof WorkRoleSchema>;
+export type ProfileResume = z.infer<typeof ProfileResumeSchema>;
+
 export const ProfileSchema = z.object({
   details: z.partialRecord(ProfileKeySchema, z.string().trim()),
   answers: z.array(z.object({ label: z.string().trim().min(1), answer: z.string().trim().min(1) })),
-  resumeText: z.string(),
+  resumeText: z.string().default(''),
   projectsText: z.string().default(''),
   resumeFile: ResumeFileSchema.optional(),
+  education: z.array(EducationSchema).default([]),
+  workHistory: z.array(WorkRoleSchema).default([]),
+  resumes: z.array(ProfileResumeSchema).default([]),
+  defaultResumeId: z.uuid().optional(),
+  workModes: z.array(WorkModeSchema).optional(),
+  relocation: z.enum(['anywhere', 'cities', 'no']).optional(),
+  relocationCities: z.string().trim().default(''),
 });
 export type Profile = z.infer<typeof ProfileSchema>;
-export const EMPTY_PROFILE: Profile = { details: {}, answers: [], resumeText: '', projectsText: '' };
+export const EMPTY_PROFILE = ProfileSchema.parse({ details: {}, answers: [] });

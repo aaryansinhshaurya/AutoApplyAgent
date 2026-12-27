@@ -61,13 +61,13 @@ export default defineBackground(() => {
     }
     const parsed = FillMessage.safeParse(raw);
     if (!parsed.success) return;
-    const { tabId } = parsed.data;
+    const { tabId, resumeId } = parsed.data;
 
     // A tab has one active fill run even if its popup is closed and reopened.
     void navigator.locks.request(`autoapply:${tabId}`, { ifAvailable: true }, async (lock) => {
       if (!lock) return FillReply.parse({ runId: (await loadProgress(tabId))?.runId ?? '' });
       const runId = crypto.randomUUID();
-      await orchestrate(tabId, runId);
+      await orchestrate(tabId, runId, resumeId);
       return FillReply.parse({ runId });
     }).then(reply, () => reply(undefined));
     return true;

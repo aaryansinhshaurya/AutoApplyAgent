@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { normalizeLabel } from '../../../lib/normalize';
 import { readFileAsBase64 } from '../../../lib/files';
 import { PROFILE_GROUPS, type ProfileKey } from '../../../lib/profile-keys';
-import { EMPTY_PROFILE, MAX_RESUME_BYTES, type Profile } from '../../../lib/schema';
+import { latestFirst } from '../../../lib/profile';
+import { EMPTY_PROFILE, MAX_RESUME_BYTES, ProfileSchema, type Profile } from '../../../lib/schema';
 import { loadProfile, saveProfile } from '../../../lib/storage';
+import { EducationRecords, ResumeRecords, WorkPreferences, WorkRecords } from './ProfileRecords';
 
 const RESUME_TYPES: Record<string, string> = {
   pdf: 'application/pdf',
@@ -20,6 +22,10 @@ const FIELD_EXAMPLES: Partial<Record<ProfileKey, string>> = {
 };
 
 type AnswerRow = Profile['answers'][number] & { id: string };
+const STRUCTURED_FIELDS = new Set<ProfileKey>([
+  'school', 'degree', 'program', 'major', 'schoolLocation', 'educationStartMonthYear', 'educationEndMonthYear',
+  'currentTitle', 'currentEmployer', 'previousTitle', 'previousEmployer', 'resumeUrl', 'skills', 'workMode', 'relocationCities',
+]);
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile>(EMPTY_PROFILE);
@@ -29,19 +35,22 @@ export default function ProfilePage() {
   const [readingFile, setReadingFile] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const fileInput = useRef<HTMLInputElement>(null);
-
   useEffect(() => {
     void loadProfile().then((stored) => {
-      setProfile(stored);
+      setProfile({ ...stored, education: latestFirst(stored.education), workHistory: latestFirst(stored.workHistory) });
       setAnswers(stored.answers.map((answer) => ({ ...answer, id: crypto.randomUUID() })));
       setReady(true);
     }, () => setError('The saved profile could not be loaded. Reopen this page and try again.'));
   }, []);
 
-  function updateDetail(key: ProfileKey, value: string) {
+  function updateProfile(update: (profile: Profile) => Profile) {
     setStatus('');
-    setProfile((current) => ({ ...current, details: { ...current.details, [key]: value } }));
+    setError('');
+    setProfile(update);
+  }
+
+  function updateDetail(key: ProfileKey, value: string) {
+    updateProfile((current) => ({ ...current, details: { ...current.details, [key]: value } }));
   }
 
   function updateAnswer(id: string, key: 'label' | 'answer', value: string) {
@@ -49,13 +58,11 @@ export default function ProfilePage() {
     setAnswers((rows) => rows.map((row) => row.id === id ? { ...row, [key]: value } : row));
   }
 
-  async function selectResume(file?: File) {
-    if (!file) return;
+  async function selectResume(id: string, file: File) {
     setStatus('');
     setError('');
     const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
     const mimeType = RESUME_TYPES[extension];
-    if (fileInput.current) fileInput.current.value = '';
     if (!mimeType || file.size < 1 || file.size > MAX_RESUME_BYTES) {
       setError('Choose a nonempty PDF, DOC, DOCX, RTF, or TXT file up to 5 MB.');
       return;
@@ -65,7 +72,8 @@ export default function ProfilePage() {
       const base64 = await readFileAsBase64(file);
       setProfile((current) => ({
         ...current,
-        resumeFile: { name: file.name, type: mimeType, base64 },
+        resumes: current.resumes.map((entry) =>
+          entry.id === id ? { ...entry, file: { name: file.name, type: mimeType, base64 } } : entry),
       }));
     } catch {
       setError('The resume file could not be read.');
@@ -90,9 +98,36 @@ export default function ProfilePage() {
       return;
     }
 
+    const education = latestFirst(profile.education.filter(({ id: _id, ...entry }) => Object.values(entry).some((value) => value.trim())));
+    const workHistory = latestFirst(profile.workHistory.filter(({ id: _id, current, ...entry }) =>
+      current || Object.values(entry).some((value) => value.trim())));
+    if (education.some(({ start, end }) => start && end && start > end) ||
+        workHistory.some(({ start, end, current }) => !current && start && end && start > end)) {
+      setError('An end month must be on or after the start month.');
+      return;
+    }
+    const resumes = profile.resumes.filter(({ name, url, text, file }) => name.trim() || url.trim() || text.trim() || file)
+      .map((resume) => ({ ...resume, url: resume.url.trim() }));
+    if (resumes.some(({ name }) => !name.trim())) {
+      setError('Give each resume a name.');
+      return;
+    }
+    const parsed = ProfileSchema.safeParse({
+      ...profile,
+      education,
+      workHistory,
+      resumes,
+      defaultResumeId: resumes.some(({ id }) => id === profile.defaultResumeId) ? profile.defaultResumeId : resumes[0]?.id,
+      answers: populated,
+    });
+    if (!parsed.success) {
+      setError('Review the dates and make sure resume links start with http:// or https://.');
+      return;
+    }
     setSaving(true);
     try {
-      await saveProfile({ ...profile, answers: populated });
+      await saveProfile(parsed.data);
+      setProfile(parsed.data);
       setStatus('Profile saved');
     } catch {
       setError('Chrome could not save the profile.');
@@ -124,81 +159,54 @@ export default function ProfilePage() {
             {saving ? 'Saving…' : 'Save profile'}
           </button>
         </div>
-        <fieldset disabled={!ready || saving} className="space-y-4">
-          {PROFILE_GROUPS.map((group) => (
-            <details key={group.title} className="card" open={group.title === 'Name' || group.title === 'Contact'}>
-              <summary className="disclosure-heading">
-                <span className="panel-title mr-auto">{group.title}</span>
-                <meter className="completion-meter" aria-label={`${group.title} fields filled`}
-                  min={0} max={group.fields.length}
-                  value={group.fields.filter(({ key }) => profile.details[key]?.trim()).length} />
-              </summary>
-              <div className="disclosure-content grid gap-4 sm:grid-cols-2">
-                {group.fields.map((field) => (
-                  <label className={`field-label ${'multiline' in field ? 'sm:col-span-2' : ''}`} key={field.key}>
-                    {field.label}
-                    {'manualOnly' in field && (
-                      <span className="ml-2 text-xs font-normal text-slate-600">Review on the application</span>
-                    )}
-                    {'multiline' in field
-                      ? <textarea rows={3} className="field-input" data-filled={Boolean(profile.details[field.key]?.trim())}
-                          value={profile.details[field.key] ?? ''}
-                          onChange={(event) => updateDetail(field.key, event.target.value)} />
-                      : <input type={'inputType' in field ? field.inputType : 'text'}
-                          className="field-input" placeholder={FIELD_EXAMPLES[field.key]}
-                          data-filled={Boolean(profile.details[field.key]?.trim())}
-                          value={profile.details[field.key] ?? ''}
-                          onChange={(event) => updateDetail(field.key, event.target.value)} />}
-                  </label>
-                ))}
+        <fieldset disabled={!ready || saving || readingFile} className="space-y-4">
+          {PROFILE_GROUPS.map((group) => {
+            const fields = group.fields.filter(({ key }) => !STRUCTURED_FIELDS.has(key));
+            const title = group.title === 'Education' ? 'Additional education details'
+              : group.title === 'Experience' ? 'Additional experience details' : group.title;
+            return (
+              <div key={group.title} className="space-y-3">
+                {group.title === 'Education' && <>
+                  <WorkRecords profile={profile} update={updateProfile} />
+                  <EducationRecords profile={profile} update={updateProfile} />
+                  <WorkPreferences profile={profile} update={updateProfile} />
+                  <ResumeRecords profile={profile} update={updateProfile} onFile={(id, file) => void selectResume(id, file)} />
+                </>}
+                <details className="card" open={group.title === 'Name' || group.title === 'Contact'}>
+                  <summary className="disclosure-heading">
+                    <span className="panel-title mr-auto">{title}</span>
+                    <meter className="completion-meter" aria-label={`${title} fields filled`}
+                      min={0} max={fields.length}
+                      value={fields.filter(({ key }) => profile.details[key]?.trim()).length} />
+                  </summary>
+                  <div className="disclosure-content grid gap-4 sm:grid-cols-2">
+                    {fields.map((field) => (
+                      <label className={`field-label ${'multiline' in field ? 'sm:col-span-2' : ''}`} key={field.key}>
+                        {field.label}
+                        {'manualOnly' in field && (
+                          <span className="ml-2 text-xs font-normal text-slate-600">Review on the application</span>
+                        )}
+                        {'multiline' in field
+                          ? <textarea rows={3} className="field-input" data-filled={Boolean(profile.details[field.key]?.trim())}
+                              value={profile.details[field.key] ?? ''}
+                              onChange={(event) => updateDetail(field.key, event.target.value)} />
+                          : <input type={'inputType' in field ? field.inputType : 'text'}
+                              className="field-input" placeholder={FIELD_EXAMPLES[field.key]}
+                              data-filled={Boolean(profile.details[field.key]?.trim())}
+                              value={profile.details[field.key] ?? ''}
+                              onChange={(event) => updateDetail(field.key, event.target.value)} />}
+                      </label>
+                    ))}
+                  </div>
+                </details>
               </div>
-            </details>
-          ))}
+            );
+          })}
 
           <section className="card p-5">
-            <h2 className="text-base font-semibold">Resume</h2>
-            <label className="field-label mt-4">
-              Resume file
-              <input
-                ref={fileInput}
-                type="file"
-                accept=".pdf,.doc,.docx,.rtf,.txt"
-                disabled={readingFile}
-                className="field-input file-input"
-                data-filled={Boolean(profile.resumeFile)}
-                onChange={(event) => void selectResume(event.target.files?.[0])}
-              />
-            </label>
-            {profile.resumeFile && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm text-slate-700">
-                <span className="break-all">{profile.resumeFile.name}</span>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => {
-                    setStatus('');
-                    setProfile((current) => ({ ...current, resumeFile: undefined }));
-                  }}
-                >
-                  Remove file
-                </button>
-              </div>
-            )}
-            <label className="field-label mt-4">
-              Resume text
-              <textarea
-                rows={6}
-                className="field-input"
-                data-filled={Boolean(profile.resumeText.trim())}
-                value={profile.resumeText}
-                onChange={(event) => {
-                  setStatus('');
-                  setProfile((current) => ({ ...current, resumeText: event.target.value }));
-                }}
-              />
-            </label>
-            <label className="field-label mt-4">
-              Project notes
+            <h2>Project notes</h2>
+            <label className="field-label">
+              <span className="sr-only">Project notes</span>
               <textarea
                 rows={5}
                 className="field-input"
@@ -206,8 +214,8 @@ export default function ProfilePage() {
                 value={profile.projectsText}
                 placeholder="What you built, your role, what you learned, and the outcome"
                 onChange={(event) => {
-                  setStatus('');
-                  setProfile((current) => ({ ...current, projectsText: event.target.value }));
+                  const projectsText = event.target.value;
+                  updateProfile((current) => ({ ...current, projectsText }));
                 }}
               />
             </label>

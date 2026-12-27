@@ -414,6 +414,63 @@
   .save-status { color: var(--muted); font-size: .8125rem; }
   .save-status[data-tone="success"] { color: var(--moss-700); }
   .save-status[data-tone="error"] { color: #8b332a; }
+  .profile-records { padding: 15px 16px; }
+  .profile-records, .profile-record-list details { scroll-margin-top: 78px; }
+  .profile-records-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .profile-records-heading h2 { display: flex; align-items: center; gap: 8px; }
+  .profile-records-heading svg { color: var(--moss-700); }
+  .profile-record-list {
+    margin: 14px 0 0 7px;
+    padding-left: 17px;
+    border-left: 1px solid #1b503c33;
+  }
+  .profile-record-list > li + li { margin-top: 9px; }
+  .profile-record-summary {
+    position: relative;
+    display: flex;
+    align-items: start;
+    gap: 8px;
+    padding-block: 5px;
+    list-style: none;
+    cursor: pointer;
+  }
+  .profile-record-summary::-webkit-details-marker { display: none; }
+  .profile-record-summary::before {
+    position: absolute;
+    top: 12px;
+    left: -22px;
+    width: 8px;
+    height: 8px;
+    border: 1px solid var(--moss-500);
+    border-radius: 50%;
+    background: #f4faf5;
+    content: "";
+  }
+  .profile-record-summary:hover, details[open] > .profile-record-summary { color: var(--moss-700); }
+  details[open] > .profile-record-summary::before { background: var(--moss-500); }
+  .profile-record-meta { display: block; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+  .profile-record-edit { flex: none; margin: 3px 0 0 auto; color: var(--muted); }
+  .profile-record-fields { display: grid; gap: 12px; padding-block: 9px 6px; }
+  .profile-skills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .profile-skills li { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .profile-skills button { flex: none; padding: 2px; border-radius: 3px; }
+  .profile-skills button:hover { background: #1b503c1a; }
+  .work-mode-choice {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    border: 1px solid #1b503c29;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .work-mode-choice:has(:checked) { background: var(--moss-100); }
   .profile-actions { top: 12px; margin-bottom: 12px; }
   .settings-actions { bottom: 8px; margin-top: 18px; }
   .draft-actions {

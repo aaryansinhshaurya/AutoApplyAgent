@@ -1,5 +1,6 @@
 import { compactText, matchingDialingCode, matchingIndex, normalizeLabel } from '../../lib/normalize';
 import { PROFILE_FIELDS, type ProfileKey } from '../../lib/profile-keys';
+import { defaultResume, latestFirst } from '../../lib/profile';
 import type { Field, Profile, Resolution } from '../../lib/schema';
 
 const RULE_CONFIDENCE = 1;
@@ -56,6 +57,10 @@ export function isLocalProfileField(field: Field): boolean {
 
 export function profileValue(profile: Profile, key: ProfileKey): string {
   const details = profile.details;
+  if (key === 'resumeUrl') return defaultResume(profile)?.url || details.resumeUrl || '';
+  if (key === 'workMode' && profile.workModes) return profile.workModes.join(', ');
+  if (key === 'willingToRelocate' && profile.relocation) return profile.relocation === 'no' ? 'No' : 'Yes';
+  if (key === 'relocationCities') return profile.relocation === 'cities' ? profile.relocationCities : '';
   const saved = details[key];
   if (saved) return saved;
   switch (key) {
@@ -73,12 +78,37 @@ export function profileValue(profile: Profile, key: ProfileKey): string {
       return details.phone ?? '';
     case 'mobileCountryCode':
       return details.phoneCountryCode ?? '';
+    case 'school':
+      return latestFirst(profile.education)[0]?.college ?? '';
+    case 'degree':
+      return latestFirst(profile.education)[0]?.degree ?? '';
+    case 'program':
+      return latestFirst(profile.education)[0]?.course ?? '';
+    case 'major':
+      return latestFirst(profile.education)[0]?.specialization ?? '';
+    case 'schoolLocation':
+      return latestFirst(profile.education)[0]?.location || [details.schoolCity, details.schoolState, details.schoolCountry].filter(Boolean).join(', ');
+    case 'educationStartMonthYear':
+      return latestFirst(profile.education)[0]?.start ?? '';
+    case 'educationEndMonthYear':
+      return latestFirst(profile.education)[0]?.end ?? '';
+    case 'educationStartYear':
+      return (profileValue(profile, 'educationStartMonthYear') || details.educationStartDate || '').slice(0, 4);
     case 'graduationYear':
-      return details.passoutYear ?? (details.graduationMonthYear || details.graduationDate || '').slice(0, 4);
+      return (profileValue(profile, 'educationEndMonthYear') || details.passoutYear || details.graduationMonthYear || details.graduationDate || '').slice(0, 4);
     case 'passoutYear':
       return profileValue(profile, 'graduationYear');
     case 'graduationMonthYear':
-      return details.graduationDate?.slice(0, 7) ?? '';
+      return profileValue(profile, 'educationEndMonthYear') || details.graduationDate?.slice(0, 7) || '';
+    case 'graduationMonth':
+      return profileValue(profile, 'graduationMonthYear').slice(5, 7).replace(/^0/, '');
+    case 'currentTitle':
+    case 'currentEmployer':
+    case 'previousTitle':
+    case 'previousEmployer': {
+      const role = latestFirst(profile.workHistory).find(({ current }) => current === key.startsWith('current'));
+      return (key.endsWith('Title') ? role?.title : role?.employer) ?? '';
+    }
     case 'birthYear':
       return details.dateOfBirth?.slice(0, 4) ?? '';
     case 'birthMonth':
@@ -119,6 +149,21 @@ export function resolveProfileKey(
       DEFINITION_BY_KEY.get(key)?.manualOnly || isManualProfileField(field) ||
       /\b(?:username|current-password|new-password|one-time-code)\b/i.test(field.autocomplete ?? '')) return;
   let value = profileValue(profile, key);
+  if (key === 'workMode' && field.options?.length && profile.workModes?.length) {
+    const modes = profile.workModes.map((mode) => {
+      const aliases = mode === 'On-site' ? [mode, 'Onsite'] : [mode];
+      for (const alias of aliases) {
+        const position = matchingIndex(field.options ?? [], alias);
+        if (position >= 0) return field.options?.[position];
+        const valueIndex = matchingIndex(field.optionValues ?? [], alias);
+        if (valueIndex >= 0) return field.options?.[valueIndex];
+      }
+    });
+    if (modes.some((mode) => !mode)) return;
+    if (field.multiple) return { fieldId: field.id, value: modes.filter((mode) => mode !== undefined), source, confidence, profileKey: key };
+    if (modes.length !== 1) return;
+    value = modes[0] ?? '';
+  }
   if (key === 'countryCode' || key === 'country') {
     const alternate = profileValue(profile, key === 'countryCode' ? 'country' : 'countryCode');
     if (field.options?.length && (!value || !compatible(field, value))) value = alternate;
@@ -139,6 +184,7 @@ export function resolveProfileKey(
     }
   }
   if (field.type === 'text') value = compactText(value.replace(/\r?\n/g, key === 'fullAddress' || key === 'addressLine1' || key === 'permanentAddress' ? ', ' : ' '));
+  if (field.inputType === 'date' && /^\d{4}-\d{2}$/.test(value)) return;
   if (!value || !compatible(field, value)) return;
   return { fieldId: field.id, value, source, confidence, profileKey: key };
 }
@@ -147,8 +193,9 @@ export function resolveWithRules(field: Field, profile: Profile): Resolution | u
   if (field.occupied || isManualProfileField(field)) return;
   const label = normalizeLabel(field.label);
   if (field.type === 'file') {
-    if (!profile.resumeFile || !RESUME_LABEL.test(label)) return;
-    return { fieldId: field.id, value: profile.resumeFile.name, source: 'rules', confidence: RULE_CONFIDENCE };
+    const file = defaultResume(profile)?.file;
+    if (!file || !RESUME_LABEL.test(label)) return;
+    return { fieldId: field.id, value: file.name, source: 'rules', confidence: RULE_CONFIDENCE };
   }
 
   const matchingAnswers = label ? profile.answers.filter((entry) => normalizeLabel(entry.label) === label) : [];
